@@ -249,6 +249,15 @@ class XdtyApi:
         """
         提交最终预约订单 (addOrder)
         """
+        # 抓包中 details[0][price]=0；SlotItem.price 是 float，整数价格按整数串
+        # 提交，避免 0.0 这类与前端不一致的编码。
+        price_value = price
+        try:
+            numeric_price = float(price)
+            if numeric_price.is_integer():
+                price_value = str(int(numeric_price))
+        except (TypeError, ValueError):
+            pass
         data = {
             "stadium_id": stadium_id,
             "venue_id": venue_id,
@@ -264,7 +273,7 @@ class XdtyApi:
             "details[0][interval_time]": interval_time,
             "details[0][interval_id]": interval_id,
             "details[0][area_id]": area_id,
-            "details[0][price]": price,
+            "details[0][price]": price_value,
             "category_id": category_id,
             "captchaVerification": captcha_verification,
             "is_vip": is_vip,

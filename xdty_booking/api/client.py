@@ -52,6 +52,10 @@ class ApiClient:
     def post(self, path: str, data: Optional[Dict[str, Any]] = None, referer: Optional[str] = None) -> requests.Response:
         url = f"{self.base_url}/{path.lstrip('/')}"
         headers = {}
+        if data is None:
+            # 抓包 Captcha/get 为空 POST，不带表单 content-type；
+            # requests 会用 None 移除 Session 默认头，同时保留 Content-Length: 0。
+            headers["content-type"] = None
         if referer:
             headers["referer"] = referer
         return self.session.post(url, data=data, headers=headers, timeout=10)
