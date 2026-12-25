@@ -16,6 +16,7 @@
         --out-dir captchas/clickword/ans --strict
 
 模型：优先加载项目内 models/ddddocr（先跑 tools/prepare_ddddocr_models.py 复制），
+只使用默认检测/识别模型 common_det.onnx + common_old.onnx，不加载 beta 模型；
 缺失时自动回退 ddddocr 包内自带的 onnx；--package-models 可强制用包内模型。
 """
 
@@ -38,8 +39,7 @@ FALLBACK_ANGLES = (-8, 8, -16, 16, -24, 24)
 PAD = 6
 MODEL_DIR = ROOT / "models" / "ddddocr"
 BASE_MODEL_FILES = ("common_det.onnx", "common_old.onnx")
-BETA_MODEL_FILE = "common.onnx"
-MODEL_FILES = ("common_det.onnx", "common.onnx", "common_old.onnx")
+MODEL_FILES = BASE_MODEL_FILES
 OCR_INTRA_THREADS = 2
 
 
@@ -234,8 +234,6 @@ def parse_args(argv=None):
                         help="抓包目录，用于缺省读取 secretKey")
     parser.add_argument("--debug", type=Path, default=None, help="输出标注图路径")
     parser.add_argument("--json-out", type=Path, default=None, help="输出结果 JSON 路径")
-    parser.add_argument("--beta", action="store_true",
-                        help="额外加载 beta 识别模型（对中文更稳，速度略慢）")
     parser.add_argument("--strict", action="store_true",
                         help="存在低置信度匹配时以非零码退出，避免误提交")
     parser.add_argument("--no-debug", action="store_true",
@@ -274,15 +272,11 @@ def resolve(path: Path) -> Path:
     return path if path.is_absolute() else (ROOT / path)
 
 
-def required_model_files(beta: bool):
-    return BASE_MODEL_FILES + ((BETA_MODEL_FILE,) if beta else ())
-
-
 def pick_model_dir(args):
     """优先用项目内 models/ddddocr，缺所需模型文件时回退到 ddddocr 包自带模型。"""
     if args.package_models:
         return None
-    required = required_model_files(getattr(args, "beta", False))
+    required = BASE_MODEL_FILES
     candidate = resolve(args.model_dir) if args.model_dir else MODEL_DIR
     if all((candidate / name).is_file() for name in required):
         return candidate
@@ -291,7 +285,7 @@ def pick_model_dir(args):
     return None
 
 
-def build_models(beta: bool, model_dir: Path = None):
+def build_models(model_dir: Path = None):
     """检测器与识别模型的初始化较慢，批量模式复用一个实例。
 
     ddddocr 用 ``os.path.dirname(__file__)`` 定位内置 onnx，因此临时把模块的
@@ -322,14 +316,10 @@ def build_models(beta: bool, model_dir: Path = None):
             ort.InferenceSession = _ocr_session
             try:
                 ocrs = [ddddocr.DdddOcr(show_ad=False)]
-                if beta:
-                    ocrs.append(ddddocr.DdddOcr(beta=True, show_ad=False))
             finally:
                 ort.InferenceSession = orig_session
         else:
             ocrs = [ddddocr.DdddOcr(show_ad=False)]
-            if beta:
-                ocrs.append(ddddocr.DdddOcr(beta=True, show_ad=False))
     finally:
         ddddocr.__file__ = orig_file
     return detector, ocrs
@@ -368,8 +358,7 @@ def solve_image(image_path: Path, models, secret_key=None, debug_path=None):
         matched_boxes = {p[1] for p in text_pairs}
         return len(text_pairs) == len(words), matched_boxes
 
-    # 第 1 轮：0 度原图裁剪。先跑轻量的默认模型，全部命中即直接返回；
-    # 若启用了 beta 且仍有未命中字，仅对未命中框补跑 beta。
+    # 第 1 轮：0 度原图裁剪。只使用默认识别模型，全部命中即直接返回。
     for index, ocr in enumerate(ocrs):
         if index == 0:
             target_boxes = range(len(boxes))
@@ -469,7 +458,7 @@ def run_single(args):
     secret_key = args.secret_key or secret_key_from_capture(resolve(args.capture))
     debug_path = resolve(args.debug) if args.debug else None
     model_dir = pick_model_dir(args)
-    result = solve_image(image_path, build_models(args.beta, model_dir),
+    result = solve_image(image_path, build_models(model_dir),
                          secret_key, debug_path)
     result["models"] = str(model_dir) if model_dir else "ddddocr 包内模型"
 
@@ -508,7 +497,7 @@ def run_batch(args):
 
     secret_key = args.secret_key or secret_key_from_capture(resolve(args.capture))
     model_dir = pick_model_dir(args)
-    models = build_models(args.beta, model_dir)
+    models = build_models(model_dir)
 
     summary = {"imageDir": str(batch_dir), "outDir": str(out_dir),
                "models": str(model_dir) if model_dir else "ddddocr 包内模型",

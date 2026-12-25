@@ -1,18 +1,13 @@
 {
   "package": "ddddocr",
   "source": "D:\\Anaconda3\\lib\\site-packages\\ddddocr",
-  "createdAt": "2026-12-25T16:26:59",
-  "totalBytes": 87822145,
+  "createdAt": "2026-12-25T20:07:11",
+  "totalBytes": 33733745,
   "files": [
     {
       "name": "common_det.onnx",
       "bytes": 20127694,
       "sha256": "6faa8ea85a8c1a634e5050c4a138fca10f30194e0d7abbe9ade1fcd423af6ed6"
-    },
-    {
-      "name": "common.onnx",
-      "bytes": 54088400,
-      "sha256": "33b5cd351ee94e73a6bf8fa18c415ed8b819b3ffd342e267c30d8ad8334e34e8"
     },
     {
       "name": "common_old.onnx",

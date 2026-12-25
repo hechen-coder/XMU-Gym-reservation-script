@@ -74,7 +74,7 @@ def test_live_sample_end_to_end(tmp_path):
     out = tmp_path / "result.json"
     debug = tmp_path / "debug.png"
     code = cw.main([
-        str(image), "--beta", "--strict",
+        str(image), "--strict",
         "--json-out", str(out), "--debug", str(debug),
     ])
     assert code == 0
@@ -112,14 +112,18 @@ def test_pick_model_dir_prefers_local_copy(tmp_path):
     with pytest.raises(SystemExit):
         cw.pick_model_dir(missing)
 
-    # 非 beta 模式仅需 common_det.onnx + common_old.onnx，不强求 51.6 MB 的 common.onnx
+    # 只需 common_det.onnx + common_old.onnx，不再包含 beta 的 common.onnx
     minimal = tmp_path / "minimal"
     minimal.mkdir()
     for name in cw.BASE_MODEL_FILES:
         (minimal / name).write_bytes(b"stub")
     assert cw.pick_model_dir(cw.parse_args([str(SAMPLE), "--model-dir", str(minimal)])) == minimal
+    assert "common.onnx" not in cw.MODEL_FILES
+
+
+def test_beta_option_is_removed():
     with pytest.raises(SystemExit):
-        cw.pick_model_dir(cw.parse_args([str(SAMPLE), "--beta", "--model-dir", str(minimal)]))
+        cw.parse_args([str(SAMPLE), "--beta"])
 
 
 def test_build_models_restores_ddddocr_module_file():
@@ -128,7 +132,7 @@ def test_build_models_restores_ddddocr_module_file():
     if not all((cw.MODEL_DIR / name).is_file() for name in cw.BASE_MODEL_FILES):
         pytest.skip("缺少本地模型副本")
     orig_file = ddddocr.__file__
-    cw.build_models(False, cw.MODEL_DIR)
+    cw.build_models(cw.MODEL_DIR)
     assert ddddocr.__file__ == orig_file
 
 
@@ -143,6 +147,19 @@ def test_prepare_models_copies_and_writes_manifest(tmp_path, monkeypatch):
     manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["files"][0]["name"] == "common_old.onnx"
     assert manifest["totalBytes"] == (target / "common_old.onnx").stat().st_size
+    assert pm.main(["--dir", str(target), "--check"]) == 0
+
+
+def test_prepare_models_removes_redundant_beta_model(tmp_path, monkeypatch):
+    pytest.importorskip("ddddocr")
+    import prepare_ddddocr_models as pm
+
+    monkeypatch.setattr(pm, "MODEL_FILES", ("common_old.onnx",))
+    target = tmp_path / "models"
+    target.mkdir()
+    (target / "common.onnx").write_bytes(b"old beta model")
+    assert pm.main(["--dir", str(target)]) == 0
+    assert not (target / "common.onnx").exists()
     assert pm.main(["--dir", str(target), "--check"]) == 0
 
 
