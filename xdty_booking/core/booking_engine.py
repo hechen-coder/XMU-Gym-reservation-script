@@ -1,4 +1,5 @@
 import base64
+import random
 import time
 import logging
 import threading
@@ -30,6 +31,12 @@ def _is_captcha_error(info: str) -> bool:
     if "预校验" in text:
         return False
     return any(phrase in text for phrase in _CAPTCHA_ERROR_PHRASES)
+
+
+def _next_poll_delay(poll_interval: float) -> float:
+    """在基础轮询间隔上增加随机延迟，避免固定频率被识别。"""
+    base = max(0.0, float(poll_interval))
+    return base + random.uniform(0.0, min(5.0, base * 0.2))
 
 
 def _skip_course_occupied(info: str = "计划时段被教学排课占用或场馆保留") -> Dict[str, Any]:
@@ -158,7 +165,7 @@ class BookingEngine:
                 last_info = f"获取文字点选验证码请求失败: {type(exc).__name__}"
                 logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
                 if attempt < attempts:
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                 continue
 
             if not isinstance(challenge, dict) or challenge.get("status") != 1:
@@ -169,7 +176,7 @@ class BookingEngine:
                 last_info = info
                 logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, info)
                 if attempt < attempts:
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                 continue
 
             data = challenge.get("data")
@@ -177,7 +184,7 @@ class BookingEngine:
                 last_info = "Captcha/get 的 data 格式异常"
                 logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
                 if attempt < attempts:
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                 continue
 
             captcha_type = str(data.get("captchaType") or "clickWord")
@@ -219,7 +226,7 @@ class BookingEngine:
                 last_info = f"文字点选验证码识别失败: {info}"
                 logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
                 if attempt < attempts:
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                 continue
 
             try:
@@ -232,7 +239,7 @@ class BookingEngine:
                 last_info = f"提交文字点选验证请求失败: {type(exc).__name__}"
                 logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
                 if attempt < attempts:
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                 continue
 
             if not isinstance(check_res, dict) or check_res.get("status") != 1:
@@ -243,7 +250,7 @@ class BookingEngine:
                 last_info = f"文字点选验证码校验未通过: {info}"
                 logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
                 if attempt < attempts:
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                 continue
 
             check_data = check_res.get("data")
@@ -251,14 +258,14 @@ class BookingEngine:
                 last_info = "Captcha/check 的 data 格式异常"
                 logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
                 if attempt < attempts:
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                 continue
             verification = check_data.get("captchaVerification")
             if not verification:
                 last_info = "Captcha/check 未返回 captchaVerification"
                 logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
                 if attempt < attempts:
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                 continue
             logger.info("文字点选验证通过，captchaVerification 有效期 %s 秒",
                         check_data.get("expiresIn", "未知"))
@@ -426,7 +433,7 @@ class BookingEngine:
                         logger.warning("最后一次预约提交仍提示验证码错误，结束重试")
                         break
                     logger.warning("提示验证码不匹配，正在重新获取文字点选验证码...")
-                    time.sleep(0.2)
+                    time.sleep(random.uniform(0.15, 0.3))
                     new_verification, captcha_failure = self._obtain_clickword_verification()
                     if captcha_failure is not None:
                         return captcha_failure
@@ -438,7 +445,7 @@ class BookingEngine:
                     if attempt + 1 >= retry_count:
                         logger.warning("最后一次预约提交仍提示操作频繁，结束重试")
                         break
-                    time.sleep(1.0)
+                    time.sleep(random.uniform(0.9, 1.3))
                 elif "满" in info_msg or "超额" in info_msg:
                     return {
                         "success": False,
@@ -453,7 +460,8 @@ class BookingEngine:
                 logger.error("预约请求发送异常: %s", type(e).__name__)
                 return {"success": False, "info": "提交结果未知，请先核对官方预约记录", "reason": "outcome_unknown"}
 
-            time.sleep(self.cfg.scheduler.retry_interval_ms / 1000.0)
+            retry_delay = self.cfg.scheduler.retry_interval_ms / 1000.0
+            time.sleep(retry_delay * random.uniform(0.85, 1.15))
 
         info_msg = last_order_res.get("info", "预约未完成") if isinstance(last_order_res, dict) else "请求超时或网络错误"
         logger.error(f"预约最终未完成: {info_msg}")
@@ -682,26 +690,26 @@ class BookingEngine:
                         healed = self.on_session_expired()
                         if healed:
                             logger.info("✅ 捡漏监听 Session 自愈成功，继续监听！")
+                            delay = _next_poll_delay(poll_interval)
                             if stop_event:
-                                if stop_event.wait(poll_interval):
+                                if stop_event.wait(delay):
                                     return {"success": False, "info": "余量监测已停止"}
                             else:
-                                time.sleep(poll_interval)
+                                time.sleep(delay)
                             continue
                     except Exception as he:
                         logger.error(f"自愈过程异常: {he}")
                 
                 logger.warning(f"捡漏检测遇到非满员状态异常: {info_msg}，休眠重试...")
 
-            # 加上轻微随机抖动，防止被 WAF 规则封锁固定频次请求
-            jitter = (attempt % 5) * 0.1
             if attempt % 30 == 0:
                 logger.info(f"已持续监听 {attempt} 次，目标时段暂无退票，继续监控中...")
 
+            delay = _next_poll_delay(poll_interval)
             if stop_event:
-                if stop_event.wait(poll_interval + jitter):
+                if stop_event.wait(delay):
                     return {"success": False, "info": "余量监测已停止"}
             else:
-                time.sleep(poll_interval + jitter)
+                time.sleep(delay)
 
         return {"success": False, "info": "余量监测已结束，期间未完成预约"}

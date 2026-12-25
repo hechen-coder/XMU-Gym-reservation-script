@@ -1,3 +1,4 @@
+import random
 import sys
 import time
 import logging
@@ -289,9 +290,12 @@ class BookingScheduler:
             target_ts = target_dt.timestamp()
             pre_check_minutes = max(1, self.cfg.scheduler.pre_check_minutes)
             pre_check_dt = target_dt - timedelta(minutes=pre_check_minutes)
+            # 预检时刻随机延后几秒，避免每天固定在同一个秒点触发登录/查询请求
+            precheck_jitter = random.uniform(0, self.cfg.scheduler.precheck_jitter_seconds)
+            pre_check_dt += timedelta(seconds=precheck_jitter)
             
             logger.info(f"📅 下一个目标抢票时刻: {target_dt.strftime('%Y-%m-%d %H:%M:%S')}")
-            logger.info(f"⏱️ 提前自检预热时刻: {pre_check_dt.strftime('%Y-%m-%d %H:%M:%S')} (提前 {pre_check_minutes} 分钟)")
+            logger.info(f"⏱️ 提前自检预热时刻: {pre_check_dt.strftime('%Y-%m-%d %H:%M:%S')} (提前 {pre_check_minutes} 分钟，随机延后 {precheck_jitter:.1f} 秒)")
             if self.status_callback:
                 self.status_callback(f"等待 {target_dt.strftime('%m-%d %H:%M:%S')} 开抢，预约 {visit_date} {slots_text(preferred_times)}")
 
@@ -347,8 +351,17 @@ class BookingScheduler:
                 except Exception as e:
                     logger.warning("clickWord 模型预热异常: %s", type(e).__name__)
 
-            # 3. 冲刺等待期：在准点前 30 秒进行高精度服务端毫秒时间差校准
-            while (target_ts - datetime.now().timestamp()) > 35.0:
+            # 3. 冲刺等待期：在准点前 30-40 秒随机选择一个时刻做服务端毫秒时间差校准
+            target_jitter_ms = random.randint(
+                -self.cfg.scheduler.target_jitter_ms, self.cfg.scheduler.target_jitter_ms)
+            effective_target_ts = target_ts + target_jitter_ms / 1000.0
+            if target_jitter_ms:
+                logger.info(
+                    f"🎲 本次提交时刻随机浮动: {target_jitter_ms:+d} ms "
+                    f"(实际等待目标 {datetime.fromtimestamp(effective_target_ts).strftime('%H:%M:%S.%f')[:-3]})"
+                )
+            sync_lead = random.uniform(30.0, 40.0)
+            while (effective_target_ts - datetime.now().timestamp()) > sync_lead:
                 if self._stop_event.wait(1.0):
                     return {"success": False, "info": "定时任务已被手动终止"}
 
@@ -358,14 +371,16 @@ class BookingScheduler:
             logger.info("正在与厦大体育馆服务器校准高精度时间差...")
             if self.status_callback:
                 self.status_callback("正在校准执行时间...")
-            time_offset = TimeSync.get_server_time_offset(self.cfg.base_url)
+            time_offset = TimeSync.get_server_time_offset(
+                self.cfg.base_url, session=getattr(self.client, "session", None))
 
-            # 4. 高精度等待直至准点时刻 (提前 advance_ms 毫秒)
-            remaining = target_ts - datetime.now().timestamp()
+            # 4. 高精度等待直至浮动后的目标时刻 (提前 advance_ms 毫秒)
+            remaining = effective_target_ts - datetime.now().timestamp()
             logger.info(f"距离准点放票还剩 {remaining:.2f} 秒，进入毫秒级高精度等待...")
             if self.status_callback:
                 self.status_callback(f"距离执行还有 {max(0, remaining):.1f} 秒，正在等待提交...")
-            TimeSync.wait_until(target_ts, offset=time_offset, advance_ms=self.cfg.scheduler.advance_ms)
+            TimeSync.wait_until(
+                effective_target_ts, offset=time_offset, advance_ms=self.cfg.scheduler.advance_ms)
 
             if self._stop_event.is_set():
                 return {"success": False, "info": "定时任务已被手动终止"}
@@ -414,7 +429,7 @@ class BookingScheduler:
                     break
                 if self.status_callback:
                     self.status_callback(f"⏳ {res.get('info')}，{int(deadline - time.time())} 秒内继续查询场次...")
-                if self._stop_event.wait(2.0):
+                if self._stop_event.wait(random.uniform(1.0, 2.5)):
                     return {"success": False, "info": "定时任务已被手动终止"}
 
             tail = "系统将继续执行下一个计划日。" if self.cfg.scheduler.weekly_enabled else "本次定时任务已结束。"

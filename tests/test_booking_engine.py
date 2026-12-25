@@ -165,6 +165,16 @@ def test_booking_engine_snipe_booking_success():
         assert mock_exec.call_count == 2
 
 
+def test_next_poll_delay_adds_bounded_random_jitter(monkeypatch):
+    import xdty_booking.core.booking_engine as booking_engine
+
+    monkeypatch.setattr(booking_engine.random, "uniform", lambda low, high: high)
+    assert booking_engine._next_poll_delay(15) == pytest.approx(18.0)
+    assert booking_engine._next_poll_delay(20) == pytest.approx(24.0)
+    # 抖动上限为 5 秒，30 秒基础间隔不会变成 36 秒
+    assert booking_engine._next_poll_delay(30) == pytest.approx(35.0)
+
+
 def _engine_for_captcha(retry_count=5):
     api = Mock()
     solver = Mock()

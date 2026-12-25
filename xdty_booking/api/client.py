@@ -7,16 +7,19 @@ logger = logging.getLogger(__name__)
 DEFAULT_HEADERS = {
     "user-agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36 "
+        "(KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 "
         "MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows "
-        "WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2541721) "
-        "XWEB/19027 miniProgram/wx81a2b2fa90759cb7"
+        "WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2541f38) "
+        "XWEB/25819 miniProgram/wx81a2b2fa90759cb7"
     ),
     "x-requested-with": "XMLHttpRequest",
     "origin": "https://xdty.xmu.edu.cn",
     "accept": "*/*",
     "accept-language": "zh-CN,zh;q=0.9",
     "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+    "sec-fetch-site": "same-origin",
+    "sec-fetch-mode": "cors",
+    "sec-fetch-dest": "empty",
 }
 
 class ApiClient:
@@ -34,6 +37,14 @@ class ApiClient:
         self.session.cookies.set("Path", "/")
         self.session.cookies.set("login_type", "4")
         self.session.cookies.set("COOKIE_IS_APP_UI", "0")
+        try:
+            import brotli  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            # 抓包请求头包含 br；仅在本机确实安装 brotli 时才声明支持，
+            # 避免服务端返回 br 却无法解压。
+            self.session.headers["accept-encoding"] = "gzip, deflate, br"
 
     def set_session_token(self, phpsessid: str):
         """更新 PHPSESSID，保留服务端已设置的同值 Cookie 及其作用域。"""

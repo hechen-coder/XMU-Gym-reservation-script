@@ -57,6 +57,10 @@ scheduler:
   target_time: "07:00:00"
   # 提前探测与预热毫秒数 (防止网络延迟)
   advance_ms: 200
+  # 目标时刻前后随机浮动上限 (毫秒)，实际提交时刻 = 目标时刻 ± 随机值
+  target_jitter_ms: 300
+  # 预检时刻随机延后上限 (秒)，避免每天固定在同一个秒点触发登录/查询
+  precheck_jitter_seconds: 30
   # 失败重试次数
   retry_count: 5
   # 重试间隔时间 (毫秒)

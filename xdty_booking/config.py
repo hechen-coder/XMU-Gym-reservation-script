@@ -11,7 +11,7 @@ from typing import ClassVar, Optional, List, Dict, Any, Callable
 
 logger = logging.getLogger(__name__)
 
-SNIPE_POLL_INTERVAL_OPTIONS = (10, 15, 20)
+SNIPE_POLL_INTERVAL_OPTIONS = (15, 20, 30)
 SNIPE_DEFAULT_POLL_INTERVAL = 20
 
 _CONFIG_LOCK = threading.RLock()
@@ -199,6 +199,8 @@ class TargetConfig:
 class SchedulerConfig:
     target_time: str = "07:00:00"
     advance_ms: int = 200
+    target_jitter_ms: int = 300         # 目标时刻前后随机浮动上限（毫秒）
+    precheck_jitter_seconds: int = 30   # 预检时刻随机延后上限（秒）
     retry_count: int = 5
     retry_interval_ms: int = 150
     fallback_nearest: bool = True       # 首选时段无名额时是否自动选择最近时段
@@ -264,6 +266,12 @@ class SchedulerConfig:
             raise ValueError("scheduler.release_grace_seconds 必须在 0 至 600 秒之间")
         if type(self.advance_ms) is not int or not 0 <= self.advance_ms <= 1000:
             raise ValueError("scheduler.advance_ms 必须在 0 至 1000 毫秒之间")
+        if type(self.target_jitter_ms) is not int or not 0 <= self.target_jitter_ms <= 2000:
+            raise ValueError("scheduler.target_jitter_ms 必须在 0 至 2000 毫秒之间")
+        if type(self.precheck_jitter_seconds) is not int or not 0 <= self.precheck_jitter_seconds <= 300:
+            raise ValueError("scheduler.precheck_jitter_seconds 必须在 0 至 300 秒之间")
+        if self.precheck_jitter_seconds >= self.pre_check_minutes * 60:
+            raise ValueError("scheduler.precheck_jitter_seconds 必须小于 pre_check_minutes*60")
         if not isinstance(self.weekly_enabled, bool) or not isinstance(self.weekly_plan, dict) \
                 or not isinstance(self.date_overrides, dict):
             raise ValueError("每周计划格式错误")

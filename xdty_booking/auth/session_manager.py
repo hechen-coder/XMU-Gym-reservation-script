@@ -1,3 +1,4 @@
+import random
 import time
 import threading
 import logging
@@ -200,11 +201,15 @@ class SessionManager:
                 else:
                     logger.warning(f"[{current_time}] ⚠️ 自动续登与账号密码重登均未成功，当前处于失效状态，请打开控制台手动扫码登录")
 
-            # 分段休眠，以便快速响应 stop 信号
-            for _ in range(interval_seconds):
-                if not self._running:
+            # 分段休眠，以便快速响应 stop 信号；每轮加随机抖动，避免固定周期探活
+            delay = max(
+                1.0, interval_seconds + random.uniform(0, min(30.0, interval_seconds * 0.1)))
+            deadline = time.monotonic() + delay
+            while self._running:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     break
-                time.sleep(1)
+                time.sleep(min(1.0, remaining))
 
     @staticmethod
     def _notify(notifier, title: str, content: str):

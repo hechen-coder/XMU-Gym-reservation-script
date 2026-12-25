@@ -142,6 +142,25 @@ def test_scheduler_target_time_normalization():
         SchedulerConfig(target_time="invalid_time")
 
 
+def test_snipe_poll_interval_options_and_jitter_defaults():
+    from xdty_booking.config import (
+        SNIPE_DEFAULT_POLL_INTERVAL, SNIPE_POLL_INTERVAL_OPTIONS, SchedulerConfig,
+    )
+    assert SNIPE_POLL_INTERVAL_OPTIONS == (15, 20, 30)
+    assert SNIPE_DEFAULT_POLL_INTERVAL == 20
+    sc = SchedulerConfig()
+    assert sc.target_jitter_ms == 300
+    assert sc.precheck_jitter_seconds == 30
+    with pytest.raises(ValueError):
+        SchedulerConfig(target_jitter_ms=-1)
+    with pytest.raises(ValueError):
+        SchedulerConfig(target_jitter_ms=2001)
+    with pytest.raises(ValueError):
+        SchedulerConfig(precheck_jitter_seconds=301)
+    with pytest.raises(ValueError):
+        SchedulerConfig(pre_check_minutes=1, precheck_jitter_seconds=60)
+
+
 def test_save_target_and_scheduler_custom_target_time(tmp_path):
     from xdty_booking.config import save_target_and_scheduler_config
     config_file = tmp_path / "config.yaml"

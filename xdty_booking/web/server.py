@@ -305,6 +305,14 @@ class SnipeManager:
             if self._is_running and self._thread and self._thread.is_alive():
                 return {"success": False, "info": "余量监测已在运行中，请勿重复启动"}
 
+            try:
+                poll_interval = float(poll_interval or SNIPE_DEFAULT_POLL_INTERVAL)
+            except (TypeError, ValueError):
+                poll_interval = float(SNIPE_DEFAULT_POLL_INTERVAL)
+            if not math.isfinite(poll_interval):
+                poll_interval = float(SNIPE_DEFAULT_POLL_INTERVAL)
+            poll_interval = max(min(SNIPE_POLL_INTERVAL_OPTIONS), min(60.0, poll_interval))
+
             c_path = _ensure_config_path(config_path)
             cfg = load_config(c_path)
             client = ApiClient(base_url=cfg.base_url)

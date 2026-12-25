@@ -10,10 +10,22 @@ class TimeSync:
     通过服务端 HTTP Date 响应头精确校准本地与服务端的时间偏差 (毫秒级精度)
     """
     @staticmethod
-    def get_server_time_offset(url: str = "https://xdty.xmu.edu.cn/bdlp_h5_fitness_test") -> float:
+    def get_server_time_offset(url: str = "https://xdty.xmu.edu.cn/bdlp_h5_fitness_test", session=None) -> float:
         try:
             t0 = time.time()
-            resp = requests.head(url, timeout=5, proxies={"http": None, "https": None})
+            if session is not None:
+                # 复用预约客户端的 Session 与小程序请求头，避免 HEAD 请求暴露
+                # python-requests 默认 User-Agent。
+                resp = session.head(url, timeout=5)
+            else:
+                try:
+                    from xdty_booking.api.client import DEFAULT_HEADERS
+                    fallback_headers = DEFAULT_HEADERS
+                except Exception:
+                    fallback_headers = None
+                resp = requests.head(
+                    url, timeout=5, proxies={"http": None, "https": None},
+                    headers=fallback_headers)
             t1 = time.time()
             rtt = t1 - t0
             date_str = resp.headers.get("Date")

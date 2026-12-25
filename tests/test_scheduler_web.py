@@ -319,6 +319,22 @@ class TestSchedulerWeb(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertTrue(body["success"])
 
+    def test_handle_snipe_api_rejects_interval_below_15_seconds(self):
+        handler = GymStatusHandler.__new__(GymStatusHandler)
+        handler._send_json = MagicMock()
+
+        with patch("xdty_booking.web.server._snipe_manager.start") as mock_start:
+            handler._handle_snipe_start({
+                "target_date": "2026-09-17",
+                "preferred_time": "19:30-21:00",
+                "poll_interval": 5,
+            }, {})
+
+        code, body = handler._send_json.call_args[0]
+        self.assertEqual(code, 400)
+        self.assertIn("15", body["info"])
+        mock_start.assert_not_called()
+
     def test_handle_campus_switch_api(self):
         handler = GymStatusHandler.__new__(GymStatusHandler)
         handler._send_json = MagicMock()

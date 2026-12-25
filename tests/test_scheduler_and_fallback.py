@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import Mock, MagicMock, patch
 
 import pytest
@@ -174,10 +175,44 @@ def test_scheduler_silent_run_flow():
         assert res["success"] is True
         mock_precheck.assert_called_once()
         solver.warmup_clickword.assert_called()
-        mock_sync.assert_called_once()
+        mock_sync.assert_called_once_with(cfg.base_url, session=client.session)
         mock_wait.assert_called_once()
         mock_engine.execute_booking.assert_called_once()
         session_mgr.start_heartbeat_daemon.assert_not_called()
+
+
+def test_scheduler_applies_random_target_jitter_to_wait():
+    cfg = AppConfig()
+    scheduler = BookingScheduler(
+        cfg, Mock(), Mock(), Mock(), Mock(), config_path="config/config.example.yaml")
+    scheduler.next_booking = (datetime(2026, 9, 12, 7), "2026-09-13", ["19:30-21:00"])
+    with patch("xdty_booking.core.scheduler.datetime", wraps=datetime) as clock, \
+         patch.object(scheduler, "ensure_valid_session", return_value=True), \
+         patch("xdty_booking.core.scheduler.TimeSync.get_server_time_offset", return_value=0), \
+         patch("xdty_booking.core.scheduler.TimeSync.wait_until") as wait, \
+         patch("xdty_booking.core.scheduler.random.randint", return_value=250), \
+         patch("xdty_booking.core.scheduler.BookingEngine") as engine:
+        clock.now.return_value = datetime(2026, 9, 12, 6, 59, 50)
+        engine.return_value.execute_booking.return_value = {"success": True}
+        scheduler._run_once()
+
+    assert wait.call_args.args[0] == datetime(2026, 9, 12, 7).timestamp() + 0.25
+    assert wait.call_args.kwargs["advance_ms"] == cfg.scheduler.advance_ms
+
+
+def test_time_sync_uses_existing_session_for_head(monkeypatch):
+    from xdty_booking.core.time_sync import TimeSync
+    import xdty_booking.core.time_sync as time_sync
+
+    session = Mock()
+    response = Mock()
+    response.headers = {"Date": "Fri, 25 Dec 2026 02:46:41 GMT"}
+    session.head.return_value = response
+    monkeypatch.setattr(time_sync.requests, "head", Mock(side_effect=AssertionError("不应新建请求")))
+    offset = TimeSync.get_server_time_offset("https://example.invalid", session=session)
+
+    session.head.assert_called_once_with("https://example.invalid", timeout=5)
+    assert isinstance(offset, float)
 
 
 def test_scheduler_ensure_session_uses_password_relogin_before_harvest():

@@ -14,7 +14,11 @@ def test_api_client_cookies_and_headers(mock_client):
     assert mock_client.session.cookies.get("login_type") == "4"
     assert mock_client.session.cookies.get("PHPSESSID") == "mock_sess_8f4ada1aad7d11f1909f0242ac110002"
     assert "MicroMessenger" in mock_client.session.headers["user-agent"]
+    assert "Chrome/144.0.0.0" in mock_client.session.headers["user-agent"]
     assert mock_client.session.headers["x-requested-with"] == "XMLHttpRequest"
+    assert mock_client.session.headers["sec-fetch-site"] == "same-origin"
+    assert mock_client.session.headers["sec-fetch-mode"] == "cors"
+    assert mock_client.session.headers["sec-fetch-dest"] == "empty"
 
 def test_get_category_stadium(mock_client):
     api = XdtyApi(mock_client)

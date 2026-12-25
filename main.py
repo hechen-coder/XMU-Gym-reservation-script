@@ -13,7 +13,9 @@ if sys.platform == "win32" and hasattr(sys.stdout, "isatty") and sys.stdout.isat
     except Exception:
         pass
 
-from xdty_booking.config import load_config
+from xdty_booking.config import (
+    load_config, SNIPE_DEFAULT_POLL_INTERVAL, SNIPE_POLL_INTERVAL_OPTIONS,
+)
 from xdty_booking.utils.logger import setup_logger
 from xdty_booking.api.client import ApiClient
 from xdty_booking.api.endpoints import XdtyApi
@@ -77,8 +79,9 @@ def build_cli_parser():
     parser.add_argument(
         "--poll-interval",
         type=float,
-        default=2.0,
-        help="捡漏模式下的检测间隔秒数 (默认: 2.0 秒)"
+        default=None,
+        help=(f"捡漏模式下的检测间隔秒数 (最低 {min(SNIPE_POLL_INTERVAL_OPTIONS)} 秒，"
+              f"默认 {SNIPE_DEFAULT_POLL_INTERVAL} 秒)")
     )
     parser.add_argument(
         "--timeout",
@@ -184,6 +187,10 @@ def ensure_valid_session(cfg, session_mgr, client, config_path: str, timeout: fl
 def main():
     parser = build_cli_parser()
     args = parser.parse_args()
+    min_poll_interval = min(SNIPE_POLL_INTERVAL_OPTIONS)
+    if (args.poll_interval is not None and args.action in ("book", "snipe")
+            and args.poll_interval < min_poll_interval):
+        parser.error(f"--poll-interval 不能低于 {min_poll_interval} 秒")
 
     # 1. 寻找可用配置文件，若不存在则由模板自动生成
     config_path = args.config
@@ -355,7 +362,8 @@ def main():
     elif args.action == "probe-session":
         from tools.probe_phpsessid import run_once, run_watch
         if args.watch:
-            run_watch(interval_seconds=int(args.poll_interval) if args.poll_interval > 10 else 3600, config_path=config_path)
+            probe_interval = int(args.poll_interval) if args.poll_interval and args.poll_interval > 10 else 3600
+            run_watch(interval_seconds=probe_interval, config_path=config_path)
         else:
             run_once(config_path=config_path)
 
@@ -421,7 +429,8 @@ def main():
                 target_date=args.date,
                 preferred_time=args.time,
                 interval_id=args.interval_id,
-                poll_interval=args.poll_interval,
+                poll_interval=(args.poll_interval
+                               if args.poll_interval is not None else SNIPE_DEFAULT_POLL_INTERVAL),
                 fallback_nearest=use_fallback
             )
         else:
