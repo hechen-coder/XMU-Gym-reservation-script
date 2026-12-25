@@ -32,3 +32,15 @@ def test_captcha_solver_save_image(tmp_path):
     files = list((tmp_path / "captchas").glob("*.png"))
     assert len(files) == 1
 
+
+def test_captcha_solver_prefers_local_model_and_caches_instance(tmp_path):
+    ddddocr = pytest.importorskip("ddddocr")
+    orig_file = ddddocr.__file__
+    s1 = CaptchaSolver(use_mock=False, save_dir=str(tmp_path / "c1"))
+    s2 = CaptchaSolver(use_mock=False, save_dir=str(tmp_path / "c2"))
+    assert ddddocr.__file__ == orig_file
+    assert s1._ocr is not None
+    assert s1._ocr is s2._ocr
+    if s1.model_dir is not None:
+        assert (s1.model_dir / "common_old.onnx").is_file()
+

@@ -111,7 +111,7 @@ def interactive_menu():
         print("   [5] 🔍 检测当前登录凭证有效性 (失效自动尝试自愈)")
         print("   [6] 🔄 开启退票捡漏秒杀监控 (持续监听，出票瞬间毫秒秒抢)")
         print("   [7] 📱 测试微信/邮件通知推送")
-        print("   [8] 🧪 测试验证码识别 (ddddocr 离线引擎)")
+        print("   [8] 🧪 测试文字点选验证码识别与校验 (ddddocr 离线引擎)")
         print("   [0] 🚪 退出程序")
         print("=" * 66)
 
@@ -193,7 +193,7 @@ def interactive_menu():
             input("\n按回车键返回主菜单...")
 
         elif choice == "8":
-            print("\n>>> 正在测试验证码识别...")
+            print("\n>>> 正在测试文字点选验证码识别与校验...")
             sys.argv = [sys.argv[0], "test-captcha"]
             try:
                 cli_main()

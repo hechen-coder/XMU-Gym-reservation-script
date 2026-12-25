@@ -6,6 +6,7 @@ from xdty_booking.core.models import IntervalResponse, SlotItem, TimeSlotGroup, 
 from xdty_booking.core.booking_engine import BookingEngine
 from xdty_booking.core.scheduler import BookingScheduler
 from xdty_booking.config import AppConfig
+from tests.clickword_fixtures import configure_clickword_api
 
 def test_parse_time_to_minutes():
     assert parse_time_to_minutes("07:00") == 420
@@ -48,7 +49,7 @@ def test_find_nearest_available_slots_ordering():
 def test_booking_engine_fallback_nearest_when_preferred_is_full():
     api = Mock()
     solver = Mock()
-    solver.solve.return_value = "code"
+    configure_clickword_api(api, solver)
 
     # 首选时段 19:30-21:00 已满
     pref_slot = SlotItem(column_id="67", date="2026-09-12", area_name="健身房", interval_id="100", price=0, selected=90, max_count=90, status="available")
@@ -65,7 +66,6 @@ def test_booking_engine_fallback_nearest_when_preferred_is_full():
     )
     api.get_intervals.return_value = mock_interval_resp
     api.choose_verify.return_value = {"status": 1}
-    api.get_captcha.return_value = b"bytes"
     api.add_order.return_value = {"status": 1, "info": "预约成功", "data": []}
 
     cfg = AppConfig()
@@ -107,7 +107,7 @@ def test_monitor_stops_when_available_fallback_cannot_be_verified(reply):
     assert result["reason"] == "precheck_error"
     assert not result.get("full")
     api.choose_verify.assert_called_once()
-    api.get_captcha.assert_not_called()
+    api.get_clickword_captcha.assert_not_called()
     api.add_order.assert_not_called()
     stop_event.wait.assert_not_called()
 

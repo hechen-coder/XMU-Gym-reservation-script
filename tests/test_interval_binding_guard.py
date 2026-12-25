@@ -44,5 +44,5 @@ def test_recheck_failure_stops_current_attempt(preferred_full, reason):
     assert not result.get("capacity_full")
     assert api.get_intervals.call_count == 2
     api.choose_verify.assert_not_called()
-    api.get_captcha.assert_not_called()
+    api.get_clickword_captcha.assert_not_called()
     api.add_order.assert_not_called()

@@ -152,13 +152,15 @@ def verify_payload(target):
     target = Path(target)
     required = [APP_NAME + ".exe", "_internal/python38.dll", "config/config.example.yaml",
                 "prerequisites/" + RUNTIME_NAME, "_internal/ddddocr/common_old.onnx",
+                "_internal/ddddocr/common_det.onnx",
                 "_internal/webview/lib/Microsoft.Web.WebView2.Core.dll",
                 "_internal/webview/lib/Microsoft.Web.WebView2.WinForms.dll",
                 "_internal/webview/lib/runtimes/win-x64/native/WebView2Loader.dll"]
     missing = [name for name in required if not (target / name).is_file()]
     if missing:
         raise RuntimeError("Missing payload files: " + ", ".join(missing))
-    forbidden = {"config.yaml", "auth_cookies.json", "session.json", "license.lic", ".auth_state"}
+    forbidden = {"config.yaml", "auth_cookies.json", "session.json", "license.lic", ".auth_state",
+                 "wechatbot-credentials.json", "wechat_state.json"}
     for path in target.rglob("*"):
         if path.is_file() and (path.name.lower() in forbidden or path.suffix.lower() in (".log", ".key")
                                or (path.suffix.lower() == ".pem" and path.relative_to(target).as_posix() != "_internal/certifi/cacert.pem")):
@@ -268,6 +270,7 @@ def main(argv=None):
         artifacts.append(build_installer(target, output, args.version, compiler))
     generate_sha256sums(artifacts, output)
     notes = ("# XMU Gym Booking v" + args.version + "\n\n"
+             "Includes the new WeChat Bot notification channel, QR pairing and notification settings.\n"
              "Portable ZIP: extract the complete directory and run the included EXE.\n"
              "Setup EXE: install the same application and shortcuts.\n"
              "Missing WebView2: use the in-app native repair prompt; no automatic browser fallback.\n"

@@ -7,4 +7,6 @@ psutil>=5.8.0
 pywebview>=5.0.0
 rsa>=4.9.0
 cryptography>=3.4.0
+# clickWord 的 pointJson 用 AES-ECB/PKCS7；pycryptodome 优先，缺失时才退回 cryptography
+pycryptodome>=3.15.0
 qrcode>=7.3,<8.0

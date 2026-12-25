@@ -17,13 +17,15 @@ from xdty_booking.config import AppConfig
 from xdty_booking.web.server import GymStatusHandler, ThreadingHTTPServer, run_server
 from xdty_booking.web.template import render_dashboard
 from cas_qr_login.server import CasQrRequestHandler, HTML_TEMPLATE
+from tests.clickword_fixtures import configure_clickword_api
 
 
 def _order(api):
     return api.add_order(
         stadium_id=16, venue_id=14, stadium_name="健身房", project_name="健身房",
         area_name="力量区", date="2026-09-27", week="7", week_msg="周日",
-        interval_time="19:30-21:00", interval_id="3087", area_id="67", captcha="abcd"
+        interval_time="19:30-21:00", interval_id="3087", area_id="67",
+        captcha_verification="captcha-verification-test"
     )
 
 
@@ -80,10 +82,9 @@ def test_booking_exception_does_not_retry_or_fallback():
     intervals.find_slot_with_group.return_value = group, slot
     api.get_intervals.return_value = intervals
     api.choose_verify.return_value = {"status": 1}
-    api.get_captcha.return_value = b"png"
     api.add_order.side_effect = requests.Timeout("lost response")
     solver = Mock()
-    solver.solve.return_value = "abcd"
+    configure_clickword_api(api, solver)
     result = BookingEngine(api, solver, AppConfig()).execute_booking(target_date="2026-09-27")
     assert result["reason"] == "outcome_unknown"
     assert api.add_order.call_count == 1
