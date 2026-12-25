@@ -173,6 +173,7 @@ def test_scheduler_silent_run_flow():
         res = scheduler.run(target_time="07:00:00")
         assert res["success"] is True
         mock_precheck.assert_called_once()
+        solver.warmup_clickword.assert_called()
         mock_sync.assert_called_once()
         mock_wait.assert_called_once()
         mock_engine.execute_booking.assert_called_once()

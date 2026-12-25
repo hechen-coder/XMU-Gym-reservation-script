@@ -26,7 +26,10 @@ def imdecode(buffer, flags=IMREAD_COLOR):
             return np.asarray(image.convert("L")).copy()
         if flags == IMREAD_UNCHANGED:
             if image.mode == "RGBA":
-                return np.asarray(image)[:, :, ::-1].copy()
+                # 只反转前三个通道：RGBA -> BGRA，Alpha 保持在最后。
+                return np.ascontiguousarray(np.asarray(image)[:, :, [2, 1, 0, 3]])
+            if image.mode == "RGB":
+                return np.ascontiguousarray(np.asarray(image)[:, :, ::-1])
             if image.mode == "L":
                 return np.asarray(image).copy()
         rgb = np.asarray(image.convert("RGB"))
@@ -45,12 +48,18 @@ def resize(image, dsize, interpolation=INTER_LINEAR, **_kwargs):
         raise ValueError("cv2_shim.resize 仅支持二维或三维图像")
     resample = Image.BILINEAR if interpolation == INTER_LINEAR else Image.NEAREST
     if arr.ndim == 2:
-        result = np.asarray(Image.fromarray(arr).resize((width, height), resample))
-    else:
-        rgb = arr[:, :, :3][:, :, ::-1]
+        resized = np.asarray(Image.fromarray(arr).resize((width, height), resample))
+        return np.ascontiguousarray(resized)
+    channels = arr.shape[2]
+    if channels == 3:
+        rgb = arr[:, :, ::-1]
         resized = np.asarray(Image.fromarray(rgb).resize((width, height), resample))
-        result = np.ascontiguousarray(resized[:, :, ::-1])
-    return result.copy()
+        return np.ascontiguousarray(resized[:, :, ::-1])
+    if channels == 4:
+        rgba = arr[:, :, [2, 1, 0, 3]]
+        resized = np.asarray(Image.fromarray(rgba).resize((width, height), resample))
+        return np.ascontiguousarray(resized[:, :, [2, 1, 0, 3]])
+    raise ValueError("cv2_shim.resize 仅支持 1、3、4 通道图像")
 
 
 def install(module):

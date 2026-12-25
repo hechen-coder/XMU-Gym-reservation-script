@@ -1,9 +1,12 @@
 from unittest.mock import Mock, patch
 
+import pytest
+
 from tests.clickword_fixtures import CAPTCHA_VERIFICATION, POINT_JSON, configure_clickword_api
 from xdty_booking.core.booking_engine import BookingEngine
 from xdty_booking.core.models import IntervalResponse, SlotItem, TimeSlotGroup
 from xdty_booking.config import AppConfig
+from xdty_booking.solver.clickword import ClickWordError
 
 
 def _intervals_for_slot(slot):
@@ -160,3 +163,131 @@ def test_booking_engine_snipe_booking_success():
         res = engine.snipe_booking(target_date="2026-09-12", poll_interval=0.01, max_duration_seconds=5)
         assert res["success"] is True
         assert mock_exec.call_count == 2
+
+
+def _engine_for_captcha(retry_count=5):
+    api = Mock()
+    solver = Mock()
+    configure_clickword_api(api, solver)
+    api.get_intervals.return_value = _intervals_for_slot(_slot())
+    api.choose_verify.return_value = {"status": 1}
+    cfg = AppConfig()
+    cfg.scheduler.retry_count = retry_count
+    cfg.scheduler.retry_interval_ms = 10
+    engine = BookingEngine(api=api, captcha_solver=solver, config=cfg)
+    return api, solver, engine
+
+
+def test_captcha_get_login_failure_stops_retry_and_preserves_info():
+    api, solver, engine = _engine_for_captcha()
+    api.get_clickword_captcha.return_value = {"status": 0, "info": "登录信息失效，请重新登录"}
+
+    result = engine.execute_booking(target_date="2026-09-12")
+
+    assert result["success"] is False
+    assert result["reason"] == "captcha_failed"
+    assert "登录信息失效" in result["info"]
+    api.get_clickword_captcha.assert_called_once()
+    solver.solve_clickword.assert_not_called()
+    api.add_order.assert_not_called()
+
+
+def test_captcha_type_mismatch_stops_immediately():
+    api, solver, engine = _engine_for_captcha()
+    api.get_clickword_captcha.return_value = {
+        "status": 1,
+        "data": {"captchaType": "blockPuzzle"},
+    }
+
+    result = engine.execute_booking(target_date="2026-09-12")
+
+    assert result["reason"] == "captcha_unsupported"
+    api.get_clickword_captcha.assert_called_once()
+    solver.solve_clickword.assert_not_called()
+    api.add_order.assert_not_called()
+
+
+def test_nonretryable_solver_error_stops_immediately():
+    api, solver, engine = _engine_for_captcha()
+    solver.solve_clickword.side_effect = ClickWordError(
+        "mock 模式不支持 clickWord 点选验证码", retryable=False)
+
+    result = engine.execute_booking(target_date="2026-09-12")
+
+    assert result["reason"] == "captcha_unavailable"
+    api.get_clickword_captcha.assert_called_once()
+    api.add_order.assert_not_called()
+
+
+def test_last_order_retry_does_not_reacquire_captcha():
+    api, solver, engine = _engine_for_captcha(retry_count=1)
+    api.add_order.return_value = {"status": 0, "info": "验证码错误"}
+
+    with patch("xdty_booking.core.booking_engine.time.sleep") as sleep:
+        result = engine.execute_booking(target_date="2026-09-12")
+
+    assert result["success"] is False
+    api.get_clickword_captcha.assert_called_once()
+    solver.solve_clickword.assert_called_once()
+    api.add_order.assert_called_once()
+    sleep.assert_not_called()
+
+
+def test_broader_captcha_error_phrase_triggers_refresh():
+    api, solver, engine = _engine_for_captcha(retry_count=2)
+    solver.solve_clickword.side_effect = [POINT_JSON, POINT_JSON]
+    api.add_order.side_effect = [
+        {"status": 0, "info": "验证已过期"},
+        {"status": 1, "info": "预约成功"},
+    ]
+
+    with patch("xdty_booking.core.booking_engine.time.sleep"):
+        result = engine.execute_booking(target_date="2026-09-12")
+
+    assert result["success"] is True
+    assert api.get_clickword_captcha.call_count == 2
+    assert solver.solve_clickword.call_count == 2
+    assert api.add_order.call_count == 2
+
+
+def test_captcha_check_non_dict_data_is_retried_then_fails():
+    api, solver, engine = _engine_for_captcha()
+    api.check_clickword_captcha.return_value = {"status": 1, "data": ["invalid"]}
+
+    with patch("xdty_booking.core.booking_engine.time.sleep"):
+        result = engine.execute_booking(target_date="2026-09-12")
+
+    assert result["reason"] == "captcha_failed"
+    assert api.get_clickword_captcha.call_count == 3
+    api.add_order.assert_not_called()
+
+
+def test_add_order_think_error_returns_sanitized_outcome_unknown():
+    api, solver, engine = _engine_for_captcha()
+    api.add_order.return_value = {
+        "status": 0,
+        "info": "预约失败#0 think\\Error /www/bdlp_h5_fitness_test/index.php",
+    }
+
+    result = engine.execute_booking(target_date="2026-09-12")
+
+    assert result["reason"] == "outcome_unknown"
+    assert "服务端处理异常" in result["info"]
+    assert "think" not in result["info"]
+    assert "/www/" not in result["info"]
+    api.add_order.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [
+    {"success": False, "reason": "captcha_unsupported", "info": "不支持的验证码类型"},
+    {"success": False, "reason": "captcha_unavailable", "info": "本地识别不可用"},
+    {"success": False, "reason": "not_appointable", "info": "当前场馆不可预约"},
+])
+def test_snipe_stops_on_unrecoverable_reasons(failure):
+    engine = BookingEngine(api=Mock(), captcha_solver=Mock(), config=AppConfig())
+    with patch.object(engine, "execute_booking", return_value=failure) as mock_exec:
+        result = engine.snipe_booking(
+            target_date="2026-09-12", poll_interval=0.01, max_duration_seconds=5)
+
+    assert result is failure
+    assert mock_exec.call_count == 1

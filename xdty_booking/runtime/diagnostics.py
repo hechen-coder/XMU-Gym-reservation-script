@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import platform
 import sys
 import traceback
@@ -35,17 +36,52 @@ def run_self_test(output):
         return {"prediction": value, "inference": "real ONNX model"}
 
     def clickword_detection():
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFont
+        from xdty_booking.solver import cv2_shim
         from xdty_booking.solver.captcha_solver import _get_cached_detector
+
+        # 用系统中文字体生成三字图片，确保检测模型真的检出文字框，
+        # 避免 ddddocr 内部吞异常返回空列表时自检被误判为通过。
+        font = None
+        fonts_dir = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        for name in ("msyh.ttc", "simhei.ttf", "simsun.ttc"):
+            candidate = fonts_dir / name
+            if candidate.is_file():
+                try:
+                    font = ImageFont.truetype(str(candidate), 40)
+                    break
+                except Exception:
+                    continue
+        if font is None:
+            font = ImageFont.load_default()
         image = Image.new("RGB", (310, 155), "white")
-        ImageDraw.Draw(image).text((30, 50), "CLICK WORD", fill="black")
+        ImageDraw.Draw(image).text((30, 40), "仿刮封", fill="black", font=font)
         stream = io.BytesIO()
         image.save(stream, format="PNG")
+        raw = stream.getvalue()
+
+        decoded = cv2_shim.imdecode(raw, cv2_shim.IMREAD_COLOR)
+        if decoded is None or decoded.ndim != 3 or decoded.shape[2] != 3:
+            raise RuntimeError("cv2_shim.imdecode 未返回三通道图像")
+        resized = cv2_shim.resize(decoded, (155, 78))
+        if resized.shape != (78, 155, 3):
+            raise RuntimeError("cv2_shim.resize 输出尺寸异常")
+
         detector = _get_cached_detector()
-        boxes = detector.detection(stream.getvalue())
-        if not isinstance(boxes, list):
-            raise RuntimeError("clickWord 检测模型未返回文字框列表")
+        boxes = detector.detection(raw)
+        if not isinstance(boxes, list) or not boxes:
+            raise RuntimeError("clickWord 检测模型未检出任何文字框")
         return {"boxes": len(boxes), "inference": "real detection ONNX + cv2 shim"}
+
+    def clickword_crypto():
+        from xdty_booking.solver.clickword import encrypt_point_json
+        points = [{"x": 115, "y": 82}, {"x": 166, "y": 82}, {"x": 235, "y": 41}]
+        expected = ("9LcRkHAyyntjAnfrLstxkKypE3wEErxBbGxwuIURx9gHtUnI8aX46aUnL7hjN"
+                    "+2PA0qMS3Q1Z0PzVgDJZ5hnSA==")
+        actual = encrypt_point_json(points, "brn4qryc2q722iit")
+        if actual != expected:
+            raise RuntimeError("pointJson AES-ECB/PKCS7 测试向量不匹配")
+        return "AES-ECB/PKCS7 pointJson test vector matched"
 
     def local_http():
         from xdty_booking.web.server import create_web_service
@@ -81,6 +117,7 @@ def run_self_test(output):
     check("cryptography", crypto)
     check("ocr", ocr)
     check("clickword_detection", clickword_detection)
+    check("clickword_crypto", clickword_crypto)
     check("local_http", local_http)
     check("security_module", licensing)
     check("wechat_bot", wechat_bot)

@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import logging
 import threading
@@ -142,7 +143,9 @@ class CaptchaSolver:
         try:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:21]
             ext = ".png" if image_bytes.startswith(b"\x89PNG") else (".jpg" if image_bytes.startswith(b"\xff\xd8") else ".bin")
-            filename = f"{timestamp}_{label}{ext}"
+            safe_label = re.sub(r"[^0-9A-Za-z_\-\u4e00-\u9fff]+", "_", str(label)).strip("_")
+            safe_label = (safe_label or "captcha")[:60]
+            filename = f"{timestamp}_{safe_label}{ext}"
             filepath = os.path.join(self.save_dir, filename)
             with open(filepath, "wb") as f:
                 f.write(image_bytes)
@@ -161,20 +164,25 @@ class CaptchaSolver:
         from xdty_booking.solver.clickword import ClickWordError, solve_clickword_image
 
         if self.use_mock:
-            raise ClickWordError("mock 模式不支持 clickWord 点选验证码")
+            raise ClickWordError("mock 模式不支持 clickWord 点选验证码", retryable=False)
+        if not isinstance(secret_key, str) or len(secret_key.encode("utf-8")) not in (16, 24, 32):
+            raise ClickWordError(
+                "secretKey 缺失或长度不符合 AES 要求（需 16/24/32 字节）", retryable=False)
         if not image_bytes:
             raise ClickWordError("验证码图片为空")
 
         try:
             detector = _get_cached_detector(self.model_dir)
         except Exception as exc:
-            raise ClickWordError(f"ddddocr 检测模型初始化失败: {type(exc).__name__}") from exc
+            raise ClickWordError(
+                f"ddddocr 检测模型初始化失败: {type(exc).__name__}", retryable=False) from exc
         ocr = self._ocr
         if ocr is None:
             try:
                 ocr = _get_cached_ocr(self.model_dir)
             except Exception as exc:
-                raise ClickWordError(f"ddddocr 识别模型初始化失败: {type(exc).__name__}") from exc
+                raise ClickWordError(
+                    f"ddddocr 识别模型初始化失败: {type(exc).__name__}", retryable=False) from exc
 
         result = solve_clickword_image(image_bytes, word_list, detector, ocr, secret_key)
         self._save_image(image_bytes, "clickword_" + "_".join(result["wordList"]))
@@ -184,6 +192,22 @@ class CaptchaSolver:
             result["points"],
         )
         return result["pointJson"]
+
+    def warmup_clickword(self) -> bool:
+        """提前加载 clickWord 检测与识别模型，避开抢票窗口冷启动。"""
+        if self.use_mock:
+            return False
+        try:
+            detector = _get_cached_detector(self.model_dir)
+            if self._ocr is None:
+                self._ocr = _get_cached_ocr(self.model_dir)
+            if detector is None or self._ocr is None:
+                return False
+            logger.info("clickWord 检测/识别模型预热完成")
+            return True
+        except Exception as exc:
+            logger.warning("clickWord 模型预热失败: %s", type(exc).__name__)
+            return False
 
     def solve(self, image_bytes: bytes) -> str:
         """

@@ -15,10 +15,14 @@
 import base64
 import io
 import json
+import logging
 from difflib import SequenceMatcher
+from itertools import permutations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from PIL import Image
+
+logger = logging.getLogger(__name__)
 
 ROTATIONS = (-24, -16, -8, 0, 8, 16, 24)
 FALLBACK_ANGLES = (-8, 8, -16, 16, -24, 24)
@@ -26,7 +30,15 @@ PAD = 6
 
 
 class ClickWordError(Exception):
-    """点选验证码识别失败或结果不可信。"""
+    """点选验证码识别失败或结果不可信。
+
+    ``retryable`` 为 False 时表示重新取图重试不会改变结果（例如模型缺失、
+    mock 模式、密钥格式错误），调用方应立即停止重试。
+    """
+
+    def __init__(self, message: str, *, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 def similarity(word: str, text: str) -> float:
@@ -78,18 +90,27 @@ def _glyph_probs(ocr, image_obj, words: Sequence[str]) -> Dict[str, float]:
     try:
         dist = ocr.classification(image_obj, probability=True)
         charset, steps = dist["charsets"], dist["probability"]
+        # ddddocr 对单时间步输出使用 np.squeeze，T=1 时概率会降成一维 [C]。
+        if steps and isinstance(steps[0], (int, float)):
+            steps = [steps]
+        indexes: Dict[str, int] = {}
         for word in words:
-            if word in charset:
-                idx = charset.index(word)
-                probs[word] = max((step[idx] for step in steps), default=0.0)
-    except Exception:
-        pass
+            if word in charset and word not in indexes:
+                indexes[word] = charset.index(word)
+        for word, idx in indexes.items():
+            probs[word] = max((float(step[idx]) for step in steps), default=0.0)
+    except Exception as exc:
+        logger.debug("字形概率计算失败: %s", type(exc).__name__)
     return probs
 
 
 def match(words: Sequence[str], candidates: Sequence[Sequence[str]],
           glyph_prob: Sequence[Dict[str, float]]):
-    """两轮贪心：先按文本相似度精确配对，再用字形概率消化识别失败的字。"""
+    """先按文本相似度精确配对，再用字形概率消化识别失败的字。
+
+    文本阶段保持贪心；字形阶段在规模较小时穷举最优配对，避免两个目标字
+    争抢同一个框。框数或待配字数较大时退回贪心，保证耗时可控。
+    """
     text_scores = [
         [max((similarity(w, t) for t in texts), default=0.0) for texts in candidates]
         for w in words
@@ -113,22 +134,40 @@ def match(words: Sequence[str], candidates: Sequence[Sequence[str]],
         pending.remove(wi)
         pairs.append((wi, bi, score, "text"))
 
-    # 剩下的字靠“目标字字形概率”：哪个框更像这个字就点哪个
-    while pending:
-        best = None
-        for wi in pending:
-            for bi in range(len(candidates)):
-                if bi in used_boxes:
-                    continue
-                score = glyph_prob[bi].get(words[wi], 0.0) + 0.001 * text_scores[wi][bi]
-                if best is None or score > best[0]:
-                    best = (score, wi, bi)
-        if best is None:
-            break
-        score, wi, bi = best
-        used_boxes.add(bi)
-        pending.remove(wi)
-        pairs.append((wi, bi, score, "glyph"))
+    if pending:
+        unused_boxes = [bi for bi in range(len(candidates)) if bi not in used_boxes]
+        glyph_scores = {
+            (wi, bi): glyph_prob[bi].get(words[wi], 0.0) + 0.001 * text_scores[wi][bi]
+            for wi in pending for bi in unused_boxes
+        }
+
+        if len(pending) <= 6 and len(unused_boxes) <= 8 and len(unused_boxes) >= len(pending):
+            best_total = None
+            best_combo = None
+            for combo in permutations(unused_boxes, len(pending)):
+                total = sum(glyph_scores[(wi, bi)] for wi, bi in zip(pending, combo))
+                if best_total is None or total > best_total:
+                    best_total = total
+                    best_combo = combo
+            if best_combo is not None:
+                for wi, bi in zip(pending, best_combo):
+                    pairs.append((wi, bi, glyph_scores[(wi, bi)], "glyph"))
+                pending = []
+        else:
+            # 框或字较多时不做排列穷举，沿用贪心降级。
+            while pending:
+                best = None
+                for wi in pending:
+                    for bi in unused_boxes:
+                        score = glyph_scores[(wi, bi)]
+                        if best is None or score > best[0]:
+                            best = (score, wi, bi)
+                if best is None:
+                    break
+                score, wi, bi = best
+                unused_boxes.remove(bi)
+                pending.remove(wi)
+                pairs.append((wi, bi, score, "glyph"))
 
     pairs.sort(key=lambda item: item[0])
     return pairs, text_scores
@@ -185,8 +224,17 @@ def solve_clickword_image(
     识别结果不可避免会有误判，因此只有所有目标字都配对成功（且字形兜底的
     概率大于 0）时才返回；调用方应再通过 ``Captcha/check`` 服务端校验。
     """
-    if not isinstance(words, (list, tuple)) or not words or not all(isinstance(w, str) and w for w in words):
+    if not isinstance(words, (list, tuple)) or not words:
         raise ClickWordError("wordList 为空或格式不正确")
+    normalized_words: List[str] = []
+    for word in words:
+        if not isinstance(word, str):
+            raise ClickWordError("wordList 中存在非字符串项")
+        word = word.strip()
+        if not word:
+            raise ClickWordError("wordList 中存在空白目标字")
+        normalized_words.append(word)
+    words = normalized_words
     if not image_bytes:
         raise ClickWordError("验证码图片为空")
 
@@ -196,7 +244,20 @@ def solve_clickword_image(
         raise ClickWordError(f"文字框检测失败: {type(exc).__name__}") from exc
     if not raw_boxes:
         raise ClickWordError("ddddocr 未检测到任何文字框")
-    boxes = [tuple(int(v) for v in box) for box in raw_boxes]
+
+    boxes: List[Tuple[int, int, int, int]] = []
+    for box in raw_boxes:
+        try:
+            left, top, right, bottom = (int(v) for v in box)
+        except (TypeError, ValueError):
+            continue
+        if right > left and bottom > top:
+            boxes.append((left, top, right, bottom))
+    if not boxes:
+        raise ClickWordError("ddddocr 未检测到有效文字框")
+    if len(boxes) < len(words):
+        raise ClickWordError(
+            f"检测到 {len(boxes)} 个文字框，少于目标字数 {len(words)}，无法完成点选")
 
     try:
         image = Image.open(io.BytesIO(image_bytes))
@@ -244,11 +305,11 @@ def solve_clickword_image(
                 glyph_prob[bi] = _glyph_probs(ocr, base_crops[bi], words)
 
     pairs, _ = match(words, candidates, glyph_prob)
-    matched_words = {words[wi] for wi, _, _, _ in pairs}
-    missing = [word for word in words if word not in matched_words]
-    if missing:
+    matched_indices = {wi for wi, _, _, _ in pairs}
+    missing = [words[i] for i in range(len(words)) if i not in matched_indices]
+    if missing or len(pairs) != len(words):
         raise ClickWordError(
-            f"仅匹配到 {len(pairs)}/{len(words)} 个目标字，未匹配：{'、'.join(missing)}")
+            f"仅匹配到 {len(pairs)}/{len(words)} 个目标字，未匹配：{'、'.join(missing) or '存在重复项'}")
 
     weak = [words[wi] for wi, bi, _, method in pairs
             if method == "glyph" and glyph_prob[bi].get(words[wi], 0.0) <= 0]
@@ -275,7 +336,7 @@ def solve_clickword_image(
         "points": points,
         "pointJsonPlain": json.dumps(points, separators=(",", ":"), ensure_ascii=False),
     }
-    if secret_key:
+    if secret_key is not None:
         result["pointJson"] = encrypt_point_json(points, secret_key)
     else:
         result["pointJson"] = None

@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 # execute_booking 返回这些 reason 时，准点后宽限期内视为“尚未放票”而非最终失败
 _NOT_RELEASED_REASONS = ("course_occupied", "slot_missing", "query_failed", "slot_mapping_changed")
+# 这些 reason 属于场馆级不可恢复错误，继续尝试同一场馆的其他优先级时段没有意义
+_UNRECOVERABLE_REASONS = ("outcome_unknown", "booking_in_progress", "precheck_error",
+                          "captcha_unsupported", "captcha_unavailable")
 
 def planned_slots(cfg: AppConfig, visit_date: str) -> List[str]:
     """某入场日期应预约的时段，按优先级从高到低：特例表优先，其次每周计划（按星期），非每周模式用固定时段。"""
@@ -336,6 +339,14 @@ class BookingScheduler:
                              + f"自动重新登录未成功，{target_dt.strftime('%H:%M')} 的预约任务可能无法完成。\n"
                              "请打开登录页手动登录，任务执行时会使用更新后的登录信息。")
 
+            # 提前加载 clickWord 检测模型，避免准点窗口内冷启动
+            warmup = getattr(self.solver, "warmup_clickword", None)
+            if callable(warmup):
+                try:
+                    warmup()
+                except Exception as e:
+                    logger.warning("clickWord 模型预热异常: %s", type(e).__name__)
+
             # 3. 冲刺等待期：在准点前 30 秒进行高精度服务端毫秒时间差校准
             while (target_ts - datetime.now().timestamp()) > 35.0:
                 if self._stop_event.wait(1.0):
@@ -390,7 +401,10 @@ class BookingScheduler:
                     )
                     if res.get("success"):
                         break
-                    if res.get("reason") in ("outcome_unknown", "booking_in_progress", "precheck_error"):
+                    if res.get("reason") in _UNRECOVERABLE_REASONS:
+                        pending.clear()
+                        break
+                    if res.get("reason") == "not_appointable" and not res.get("capacity_full"):
                         pending.clear()
                         break
                     if res.get("reason") not in _NOT_RELEASED_REASONS:

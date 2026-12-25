@@ -16,9 +16,31 @@ import webbrowser
 import threading
 import atexit
 
-# 瘦身关键优化：注入 Mock cv2 模块，避免 ddddocr 强依赖 136MB 的 OpenCV 庞大二进制库
-if "cv2" not in sys.modules:
-    sys.modules["cv2"] = types.ModuleType("cv2")
+# 瘦身关键优化：注入惰性 cv2 桩，避免 ddddocr 强依赖 136MB 的 OpenCV 庞大二进制库。
+# 只有真正访问 imdecode/resize 等属性时才挂载 cv2_shim，启动阶段不导入 numpy/Pillow，
+# 同时避免 ddddocr 在未经过 captcha_solver 时直接调用检测接口报 AttributeError。
+def _install_lazy_cv2():
+    module = sys.modules.get("cv2")
+    if module is None:
+        module = types.ModuleType("cv2")
+        sys.modules["cv2"] = module
+    if (("imdecode" in module.__dict__ and "resize" in module.__dict__)
+            or "__getattr__" in module.__dict__):
+        return module
+
+    def _lazy_getattr(name):
+        from xdty_booking.solver.cv2_shim import install
+        install(module)
+        try:
+            return module.__dict__[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+    module.__getattr__ = _lazy_getattr
+    return module
+
+
+_install_lazy_cv2()
 
 # 1. 确保工作目录锁定在可执行程序（或工程根目录）同级，避免快捷方式启动路径漂移
 if getattr(sys, 'frozen', False):

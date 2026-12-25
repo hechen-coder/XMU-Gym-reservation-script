@@ -32,11 +32,9 @@ ddddocr_dir = os.path.dirname(ddddocr.__file__)
 onnx_datas = []
 for model_name in ("common_det.onnx", "common_old.onnx"):
     model_path = os.path.join(ddddocr_dir, model_name)
-    if os.path.exists(model_path):
-        onnx_datas.append((model_path, "ddddocr"))
-if not onnx_datas:
-    for p in glob.glob(os.path.join(ddddocr_dir, "*.onnx")):
-        onnx_datas.append((p, "ddddocr"))
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(f"ddddocr 缺少必需模型: {model_path}")
+    onnx_datas.append((model_path, "ddddocr"))
 
 print(f"[*] Collected ddddocr models: {[os.path.basename(x[0]) for x in onnx_datas]}")
 
@@ -120,6 +118,9 @@ hidden_imports = [
     "cryptography.x509.oid",
     "cryptography.hazmat",
     "cryptography.hazmat.primitives",
+    "cryptography.hazmat.primitives.ciphers",
+    "cryptography.hazmat.primitives.ciphers.algorithms",
+    "cryptography.hazmat.primitives.ciphers.modes",
     "cryptography.hazmat.primitives.hashes",
     "cryptography.hazmat.primitives.serialization",
     "cryptography.hazmat.primitives.asymmetric",
