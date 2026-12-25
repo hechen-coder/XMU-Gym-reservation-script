@@ -114,7 +114,7 @@ graph TD
    - 系统中设定的首选目标时段会带有 `⭐ 设定的目标时段` 高亮标识。
 2. **一键即时预约**：
    - 看到有名额的时段，直接点击右侧绿色的 **【⚡ 立刻预约】** 按钮；
-   - 程序内置本地离线验证码识别模块（基于 ddddocr），自动完成验证码识别与提交；
+   - 下单前由程序自动获取文字点选验证码（clickWord），本地离线识别三个目标字、按顺序计算点击坐标，并用本次 `secretKey` 加密为 `pointJson` 后提交校验，再携带 `captchaVerification` 完成下单；
    - 预约完成后页面即时弹出结果提示。
 3. **余票监听捡漏**：
    - 若心仪时段已被约满，可在页面下方功能栏点击 **【🎯 捡漏监听】**；
@@ -226,7 +226,7 @@ notify:
 | **启动微信嗅探** | `python main.py harvest` | 启动本地代理截获微信小程序通信凭证 |
 | **Session 保活心跳** | `python main.py heartbeat` | 周期性发送心跳请求保持登录态活跃 |
 | **测试消息推送** | `python main.py test-notify` | 向配置的通知渠道发送一条测试消息 |
-| **测试离线 OCR** | `python main.py test-captcha` | 测试本地离线验证码识别速度与识别率 |
+| **测试离线 OCR** | `python main.py test-captcha` | 拉取一张文字点选验证码，测试本地离线识别与服务端校验 |
 
 ---
 
@@ -237,8 +237,8 @@ notify:
 > - 若连接的是**校内 Wi-Fi 或有线校园网**：可直接正常使用；  
 > - 若在**校外、宿舍非校园网络、或使用手机移动热点**：电脑必须提前连接 **厦大 WebVPN 或 EasyConnect 校园 VPN 客户端**！
 
-### Q2: 提示验证码拉取或识别报错？
-> 本项目使用本地离线神经网络引擎识别验证码，无需付费打码平台。请确认已正确安装 `ddddocr`：
+### Q2: 提示文字点选验证码拉取、识别或校验报错？
+> 本项目使用本地离线神经网络引擎识别文字点选验证码，无需付费打码平台。识别需要 ddddocr 的检测模型 `common_det.onnx` 与识别模型 `common_old.onnx`（默认识别；完整点击坐标的 `pointJson` 用 AES-ECB 加密）。请确认已正确安装 `ddddocr`，开发环境可运行 `python tools/prepare_ddddocr_models.py` 准备 `models/ddddocr`：
 > ```bash
 > pip install ddddocr
 > # 如遇安装报错或慢速，请使用 Python 3.8 ~ 3.11 环境及国内镜像源安装。

@@ -7,6 +7,7 @@ from xdty_booking.core.models import IntervalResponse
 from xdty_booking.core.booking_engine import BookingEngine
 from xdty_booking.core.scheduler import BookingScheduler
 from xdty_booking.notify.notifier import Notifier
+from tests.clickword_fixtures import configure_clickword_api
 
 
 def intervals(status="locked", select_type=0, selected=0):
@@ -64,7 +65,7 @@ def test_occupied_slot_skips_without_verification_captcha_order_or_fallback(by_i
     assert result["skipped"] is True
     assert result["reason"] == "course_occupied"
     api.choose_verify.assert_not_called()
-    api.get_captcha.assert_not_called()
+    api.get_clickword_captcha.assert_not_called()
     api.add_order.assert_not_called()
     nearest.assert_not_called()
 
@@ -74,10 +75,9 @@ def test_late_course_occupation_response_stops_retrying(stage):
     api = Mock()
     api.get_intervals.return_value = intervals("available", 1)
     api.choose_verify.return_value = {"status": 0 if stage == "verify" else 1, "info": "该时段课程占用"}
-    api.get_captcha.return_value = b"image"
     api.add_order.return_value = {"status": 0, "info": "该时段教学排课占用"}
     solver = Mock()
-    solver.solve.return_value = "abcd"
+    configure_clickword_api(api, solver)
     result = BookingEngine(api, solver, AppConfig()).execute_booking(
         target_date="2026-09-20",
         preferred_time="16:30-18:00",
@@ -86,7 +86,7 @@ def test_late_course_occupation_response_stops_retrying(stage):
     assert result["reason"] == "course_occupied"
     assert result["skipped"] is True
     assert api.add_order.call_count == (0 if stage == "verify" else 1)
-    assert api.get_captcha.call_count == (0 if stage == "verify" else 1)
+    assert api.get_clickword_captcha.call_count == (0 if stage == "verify" else 1)
 
 
 def test_full_slot_is_not_misreported_as_course_occupation():

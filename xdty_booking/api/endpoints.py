@@ -1,4 +1,3 @@
-import hashlib
 import json
 import logging
 import random
@@ -136,20 +135,6 @@ class XdtyApi:
             logger.warning(f"自动获取用户 UID 异常: {e}")
         return self._uid or ""
 
-    @staticmethod
-    def generate_captcha_sign(r: float, t: int, uid: str) -> str:
-        """
-        根据前端 SignMD5 规则计算验证码拉取签名：
-        1. 包含 r, t, uid 字段
-        2. 按 key 字典序升序排序
-        3. 拼接 key 和 value，并追加秘钥 'Lptiyu_123!%$'
-        4. 计算 32 位小写 MD5
-        """
-        data = {"r": r, "t": t, "uid": uid}
-        keys = sorted(data.keys())
-        raw_str = "".join(f"{k}{data[k]}" for k in keys) + "Lptiyu_123!%$"
-        return hashlib.md5(raw_str.encode("utf-8")).hexdigest()
-
     def get_category_stadium(self, category_id: int = 8) -> Dict[str, Any]:
         """查询分类下的体育场馆列表 (例如健身房: category_id=8)"""
         resp = self.client.post("public/index.php/index/Stadium/getCategoryStadium", data={"category_id": category_id})
@@ -221,28 +206,25 @@ class XdtyApi:
             }
         ).json()
 
-    def get_captcha(self, uid: Optional[str] = None) -> bytes:
-        """
-        获取下单图形验证码二进制流 (带 SignMD5 防刷校验)
-        接口真实地址: /public/index.php/index/index/captcha
-        """
-        user_uid = uid or self.get_uid()
-        r = random.random()
-        t = int(time.time())
-        sign = self.generate_captcha_sign(r=r, t=t, uid=user_uid)
-        params = {
-            "r": r,
-            "t": t,
-            "sign": sign
+    def get_clickword_captcha(self) -> Dict[str, Any]:
+        """获取文字点选验证码（AJ-Captcha ``Captcha/get``，请求体为空）。"""
+        response = self.client.post("public/index.php/index/Captcha/get")
+        return response.json()
+
+    def check_clickword_captcha(
+        self,
+        challenge_token: str,
+        point_json: str,
+        captcha_type: str = "clickWord",
+    ) -> Dict[str, Any]:
+        """提交点选坐标的密文，换取下单所需的 ``captchaVerification``。"""
+        data = {
+            "captchaType": captcha_type,
+            "challengeToken": challenge_token,
+            "pointJson": point_json,
         }
-        resp = self.client.get("public/index.php/index/index/captcha", params=params)
-
-        content_type = resp.headers.get("content-type", "")
-        if "application/json" in content_type or resp.content.startswith(b"{"):
-            logger.error("获取验证码服务端返回非图片数据")
-            raise ValueError("验证码响应不是图片")
-
-        return resp.content
+        response = self.client.post("public/index.php/index/Captcha/check", data=data)
+        return response.json()
 
     def add_order(
         self,
@@ -257,7 +239,7 @@ class XdtyApi:
         interval_time: str,
         interval_id: str,
         area_id: str,
-        captcha: str,
+        captcha_verification: str,
         category_id: int = 8,
         price: float = 0,
         is_academy: int = 1,
@@ -267,6 +249,15 @@ class XdtyApi:
         """
         提交最终预约订单 (addOrder)
         """
+        # 抓包中 details[0][price]=0；SlotItem.price 是 float，整数价格按整数串
+        # 提交，避免 0.0 这类与前端不一致的编码。
+        price_value = price
+        try:
+            numeric_price = float(price)
+            if numeric_price.is_integer():
+                price_value = str(int(numeric_price))
+        except (TypeError, ValueError):
+            pass
         data = {
             "stadium_id": stadium_id,
             "venue_id": venue_id,
@@ -282,10 +273,9 @@ class XdtyApi:
             "details[0][interval_time]": interval_time,
             "details[0][interval_id]": interval_id,
             "details[0][area_id]": area_id,
-            "details[0][price]": price,
-            "uids": "",
-            "captcha": captcha,
+            "details[0][price]": price_value,
             "category_id": category_id,
+            "captchaVerification": captcha_verification,
             "is_vip": is_vip,
             "pay_type": pay_type
         }

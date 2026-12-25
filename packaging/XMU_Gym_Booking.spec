@@ -25,17 +25,16 @@ PROJECT_ROOT = os.path.abspath(os.path.join(SPEC_DIR, ".."))
 sys.path.insert(0, PROJECT_ROOT)
 
 # 动态探测 ddddocr 所在目录并提取所需模型文件
-# 瘦身关键：ddddocr 字母验证码默认仅加载 common_old.onnx (12.98 MB)，
-# 排除 common.onnx (51.58 MB) 和 common_det.onnx (19.20 MB) 可立省 70.8 MB 冗余体积
+# common_det.onnx：clickWord 文字框检测；common_old.onnx：字符/文字识别。
+# 不再打包 beta 识别模型 common.onnx (51.58 MB)，保留默认模型即可完成点选识别。
 import ddddocr
 ddddocr_dir = os.path.dirname(ddddocr.__file__)
 onnx_datas = []
-target_model = os.path.join(ddddocr_dir, "common_old.onnx")
-if os.path.exists(target_model):
-    onnx_datas.append((target_model, "ddddocr"))
-else:
-    for p in glob.glob(os.path.join(ddddocr_dir, "*.onnx")):
-        onnx_datas.append((p, "ddddocr"))
+for model_name in ("common_det.onnx", "common_old.onnx"):
+    model_path = os.path.join(ddddocr_dir, model_name)
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(f"ddddocr 缺少必需模型: {model_path}")
+    onnx_datas.append((model_path, "ddddocr"))
 
 print(f"[*] Collected ddddocr models: {[os.path.basename(x[0]) for x in onnx_datas]}")
 
@@ -104,6 +103,8 @@ hidden_imports = [
     "qrcode.image.pil",
     "xdty_booking.solver",
     "xdty_booking.solver.captcha_solver",
+    "xdty_booking.solver.clickword",
+    "xdty_booking.solver.cv2_shim",
     "xdty_booking.utils",
     "xdty_booking.utils.logger",
     "xdty_booking.web",
@@ -117,6 +118,9 @@ hidden_imports = [
     "cryptography.x509.oid",
     "cryptography.hazmat",
     "cryptography.hazmat.primitives",
+    "cryptography.hazmat.primitives.ciphers",
+    "cryptography.hazmat.primitives.ciphers.algorithms",
+    "cryptography.hazmat.primitives.ciphers.modes",
     "cryptography.hazmat.primitives.hashes",
     "cryptography.hazmat.primitives.serialization",
     "cryptography.hazmat.primitives.asymmetric",

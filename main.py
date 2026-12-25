@@ -1,3 +1,4 @@
+import base64
 import os
 import sys
 import time
@@ -44,7 +45,7 @@ def build_cli_parser():
   python main.py harvest                   # 启动本地代理自动嗅探截获小程序凭证 (兜底)
   python main.py heartbeat                 # 启动心跳守护进程保持 Session 不超时
   python main.py test-notify               # 发送测试通知，验证微信/邮件推送配置
-  python main.py test-captcha              # 测试验证码获取与离线识别
+  python main.py test-captcha              # 测试文字点选验证码获取、离线识别与校验
   python main.py launch-wechat             # 测试 Windows 微信小程序静默唤醒
 """
     )
@@ -294,13 +295,46 @@ def main():
             logger.info("接收到退出信号，已停止心跳保活。")
 
     elif args.action == "test-captcha":
-        logger.info("正在拉取验证码图片...")
+        logger.info("正在检查登录态...")
+        if not ensure_valid_session(cfg, session_mgr, client, config_path, timeout=args.timeout):
+            logger.warning("登录态预检未通过，仍尝试获取文字点选验证码以确认当前会话...")
+        logger.info("正在获取文字点选验证码...")
         try:
-            img_bytes = api.get_captcha()
-            code = solver.solve(img_bytes)
-            logger.info(f"验证码识别完成: 【{code}】")
+            challenge = api.get_clickword_captcha()
+            if not isinstance(challenge, dict) or challenge.get("status") != 1:
+                info = challenge.get("info") if isinstance(challenge, dict) else "响应异常"
+                logger.error(f"获取文字点选验证码失败: {info or '响应异常'}")
+                return
+            data = challenge.get("data")
+            if not isinstance(data, dict):
+                logger.error("文字点选验证码响应格式异常：data 不是对象")
+                return
+            image_b64 = str(data.get("originalImageBase64") or "")
+            if not image_b64:
+                logger.error("文字点选验证码响应缺少图片")
+                return
+            if image_b64.startswith("data:") and "," in image_b64:
+                image_b64 = image_b64.split(",", 1)[1]
+            image_bytes = base64.b64decode(image_b64)
+            if not image_bytes:
+                logger.error("文字点选验证码图片为空")
+                return
+            word_list = data.get("wordList") or []
+            point_json = solver.solve_clickword(
+                image_bytes, word_list, str(data.get("secretKey") or ""))
+            logger.info("点选验证码识别完成: [%s]，正在提交校验...", " -> ".join(word_list))
+            check_res = api.check_clickword_captcha(
+                challenge_token=str(data.get("challengeToken") or ""),
+                point_json=point_json,
+                captcha_type=str(data.get("captchaType") or "clickWord"),
+            )
+            if not isinstance(check_res, dict) or check_res.get("status") != 1:
+                info = check_res.get("info") if isinstance(check_res, dict) else "响应异常"
+                logger.error(f"文字点选验证码校验未通过: {info or '响应异常'}")
+                return
+            logger.info("文字点选验证码校验通过: %s", check_res.get("info") or "验证通过")
         except Exception as e:
-            logger.error(f"验证码拉取或识别失败: {e}")
+            logger.error(f"文字点选验证码拉取、识别或校验失败: {e}")
 
     elif args.action == "launch-wechat":
         logger.info("测试唤醒 Windows PC 微信小程序...")

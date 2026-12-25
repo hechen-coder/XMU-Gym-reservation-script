@@ -1,7 +1,8 @@
+import base64
 import time
 import logging
 import threading
-from typing import Dict, Any, Optional, Callable
+from typing import Dict, Any, Optional, Callable, Tuple
 from datetime import datetime, timedelta
 from requests.exceptions import Timeout
 from xdty_booking.api.endpoints import XdtyApi
@@ -11,6 +12,25 @@ from xdty_booking.core.models import SlotItem, TimeSlotGroup
 from xdty_booking.notify.notifier import Notifier
 
 logger = logging.getLogger(__name__)
+
+_SESSION_ERROR_KEYWORDS = ("登录", "失效", "PHPSESSID", "token", "未授权", "401")
+_CAPTCHA_ERROR_PHRASES = ("行为验证", "点选验证", "验证失败", "验证已过期")
+
+
+def _is_session_error(info: str) -> bool:
+    text = str(info or "")
+    return any(keyword in text for keyword in _SESSION_ERROR_KEYWORDS)
+
+
+def _is_captcha_error(info: str) -> bool:
+    """判断 addOrder 返回是否属于验证码/行为验证失败，避免误伤预校验提示。"""
+    text = str(info or "")
+    if "验证码" in text:
+        return True
+    if "预校验" in text:
+        return False
+    return any(phrase in text for phrase in _CAPTCHA_ERROR_PHRASES)
+
 
 def _skip_course_occupied(info: str = "计划时段被教学排课占用或场馆保留") -> Dict[str, Any]:
     return {
@@ -82,6 +102,174 @@ class BookingEngine:
             }
         return None
 
+    def _resolve_captcha_requirement(self, target) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        """读取场馆配置，判断本次预约是否需要 clickWord 文字点选验证。
+
+        返回 ``(是否需要验证码, 验证码类型, 不可预约时的失败结果)``。
+        配置接口失败时沿用当前已确认的 clickWord 流程，避免因配置请求抖动
+        直接放弃整次抢票。
+        """
+        try:
+            cfg_res = self.api.get_venue_config(
+                stadium_id=target.stadium_id,
+                venue_id=target.venue_id,
+                category_id=target.category_id,
+            )
+        except Exception as exc:
+            logger.warning("获取场馆预约配置失败，沿用 clickWord 验证码流程: %s", type(exc).__name__)
+            return True, "clickWord", None
+        if not isinstance(cfg_res, dict) or cfg_res.get("status") != 1:
+            logger.warning("场馆预约配置响应异常，沿用 clickWord 验证码流程")
+            return True, "clickWord", None
+
+        data = cfg_res.get("data") or {}
+        info = data.get("info") if isinstance(data, dict) else None
+        if not isinstance(info, dict):
+            info = {}
+
+        if info.get("isCanAppoint") is False:
+            msg = str(info.get("isCanAppointMsg") or "当前场馆不可预约")
+            return False, "none", {
+                "success": False,
+                "info": msg,
+                "reason": "not_appointable",
+                "capacity_full": ("满" in msg or "超额" in msg),
+            }
+
+        ctype = str(info.get("behavior_captcha_type") or "clickWord").strip() or "clickWord"
+        if info.get("behavior_captcha") is False:
+            return False, ctype, None
+        return True, ctype, None
+
+    def _obtain_clickword_verification(
+        self, attempts: int = 3
+    ) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+        """获取点选图、识别并提交校验。
+
+        返回 ``(captchaVerification, 失败结果)``。登录失效、验证码类型不匹配、
+        本地模型不可用等不可恢复错误会立即返回，由上层触发续登或通知，
+        不再盲目重拉挑战；其余错误最多重试 ``attempts`` 次。
+        """
+        last_info = ""
+        for attempt in range(1, attempts + 1):
+            try:
+                challenge = self.api.get_clickword_captcha()
+            except Exception as exc:
+                last_info = f"获取文字点选验证码请求失败: {type(exc).__name__}"
+                logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
+                if attempt < attempts:
+                    time.sleep(0.2)
+                continue
+
+            if not isinstance(challenge, dict) or challenge.get("status") != 1:
+                info = str(challenge.get("info") or "响应异常") if isinstance(challenge, dict) else "响应异常"
+                if _is_session_error(info):
+                    logger.warning("获取文字点选验证码失败，登录态可能失效: %s", info)
+                    return None, {"success": False, "info": info, "reason": "captcha_failed"}
+                last_info = info
+                logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, info)
+                if attempt < attempts:
+                    time.sleep(0.2)
+                continue
+
+            data = challenge.get("data")
+            if not isinstance(data, dict):
+                last_info = "Captcha/get 的 data 格式异常"
+                logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
+                if attempt < attempts:
+                    time.sleep(0.2)
+                continue
+
+            captcha_type = str(data.get("captchaType") or "clickWord")
+            if captcha_type != "clickWord":
+                return None, {
+                    "success": False,
+                    "info": f"服务端要求暂不支持的验证码类型：{captcha_type}",
+                    "reason": "captcha_unsupported",
+                }
+
+            try:
+                image_b64 = str(data.get("originalImageBase64") or "").strip()
+                if image_b64.startswith("data:") and "," in image_b64:
+                    image_b64 = image_b64.split(",", 1)[1]
+                if not image_b64:
+                    raise ValueError("Captcha/get 未返回图片")
+                image_bytes = base64.b64decode(image_b64)
+                if not image_bytes:
+                    raise ValueError("点选验证码图片为空")
+
+                words = data.get("wordList")
+                secret_key = str(data.get("secretKey") or "")
+                challenge_token = str(data.get("challengeToken") or "")
+                if not words or not secret_key or not challenge_token:
+                    raise ValueError("Captcha/get 缺少 wordList/secretKey/challengeToken")
+
+                point_json = self.solver.solve_clickword(image_bytes, words, secret_key)
+                if not isinstance(point_json, str) or not point_json:
+                    raise ValueError("点选识别未返回有效 pointJson")
+            except Exception as exc:
+                info = str(exc) or type(exc).__name__
+                if not getattr(exc, "retryable", True):
+                    logger.error("文字点选验证码无法在本机完成: %s", info)
+                    return None, {
+                        "success": False,
+                        "info": f"文字点选验证码本地识别不可用：{info}",
+                        "reason": "captcha_unavailable",
+                    }
+                last_info = f"文字点选验证码识别失败: {info}"
+                logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
+                if attempt < attempts:
+                    time.sleep(0.2)
+                continue
+
+            try:
+                check_res = self.api.check_clickword_captcha(
+                    challenge_token=challenge_token,
+                    point_json=point_json,
+                    captcha_type=captcha_type,
+                )
+            except Exception as exc:
+                last_info = f"提交文字点选验证请求失败: {type(exc).__name__}"
+                logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
+                if attempt < attempts:
+                    time.sleep(0.2)
+                continue
+
+            if not isinstance(check_res, dict) or check_res.get("status") != 1:
+                info = str(check_res.get("info") or "响应异常") if isinstance(check_res, dict) else "响应异常"
+                if _is_session_error(info):
+                    logger.warning("提交文字点选验证失败，登录态可能失效: %s", info)
+                    return None, {"success": False, "info": info, "reason": "captcha_failed"}
+                last_info = f"文字点选验证码校验未通过: {info}"
+                logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
+                if attempt < attempts:
+                    time.sleep(0.2)
+                continue
+
+            check_data = check_res.get("data")
+            if not isinstance(check_data, dict):
+                last_info = "Captcha/check 的 data 格式异常"
+                logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
+                if attempt < attempts:
+                    time.sleep(0.2)
+                continue
+            verification = check_data.get("captchaVerification")
+            if not verification:
+                last_info = "Captcha/check 未返回 captchaVerification"
+                logger.warning("获取文字点选验证失败 (第 %s/%s 次): %s", attempt, attempts, last_info)
+                if attempt < attempts:
+                    time.sleep(0.2)
+                continue
+            logger.info("文字点选验证通过，captchaVerification 有效期 %s 秒",
+                        check_data.get("expiresIn", "未知"))
+            return str(verification), None
+
+        return None, {
+            "success": False,
+            "info": last_info or "文字点选验证码获取或识别失败，未提交预约",
+            "reason": "captcha_failed",
+        }
+
     def _submit_slot(
         self,
         slot: SlotItem,
@@ -150,24 +338,32 @@ class BookingEngine:
             }
         logger.info("选场预校验通过")
 
-        # 2. 极速获取并识别验证码
-        captcha_code = ""
-        for i in range(3):
-            try:
-                img_bytes = self.api.get_captcha()
-                captcha_code = str(self.solver.solve(img_bytes) or "")
-                if len(captcha_code) == 4:
-                    break
-            except Exception as e:
-                logger.warning(f"获取/识别验证码重试第 {i+1} 次: {e}")
-        if len(captcha_code) != 4:
-            return {"success": False, "info": "验证码获取或识别失败，未提交预约", "reason": "captcha_failed"}
+        # 2. 读取场馆配置并完成 clickWord 文字点选验证
+        use_captcha, captcha_type, blocked = self._resolve_captcha_requirement(target)
+        if blocked is not None:
+            return blocked
+        if use_captcha and captcha_type != "clickWord":
+            return {
+                "success": False,
+                "info": f"服务端要求暂不支持的验证码类型：{captcha_type}",
+                "reason": "captcha_unsupported",
+            }
+        captcha_verification = ""
+        if use_captcha:
+            captcha_verification, captcha_failure = self._obtain_clickword_verification()
+            if captcha_failure is not None:
+                return captcha_failure
+            if not captcha_verification:
+                return {"success": False, "info": "文字点选验证码获取或识别失败，未提交预约", "reason": "captcha_failed"}
+        else:
+            logger.info("场馆配置未要求行为验证码，直接提交预约")
 
         # 3. 提交预约订单并支持即时重试
         retry_count = max(1, self.cfg.scheduler.retry_count)
         last_order_res = {}
         for attempt in range(retry_count):
-            logger.info(f"第 {attempt + 1}/{retry_count} 次发起预约提交 [{time_range}] (验证码: '{captcha_code}')...")
+            captcha_note = "已通过文字点选校验" if captcha_verification else "无需验证码"
+            logger.info(f"第 {attempt + 1}/{retry_count} 次发起预约提交 [{time_range}] ({captcha_note})...")
             try:
                 order_res = self.api.add_order(
                     stadium_id=target.stadium_id,
@@ -181,7 +377,7 @@ class BookingEngine:
                     interval_time=time_range,
                     interval_id=slot.interval_id,
                     area_id=slot.column_id,
-                    captcha=captcha_code,
+                    captcha_verification=captcha_verification,
                     category_id=target.category_id,
                     price=slot.price
                 )
@@ -216,22 +412,32 @@ class BookingEngine:
                     return {"success": False, "info": info_msg, "reason": "outcome_unknown"}
                 if isinstance(order_res, dict) and order_res.get("in_progress"):
                     return {"success": False, "info": info_msg, "reason": "booking_in_progress"}
+                if "think\\Error" in info_msg or "/www/bdlp_h5_fitness_test" in info_msg:
+                    logger.error("预约提交返回服务端内部异常，无法确认订单是否落库")
+                    return {
+                        "success": False,
+                        "info": "服务端处理异常，提交结果未知，请先在官方预约记录中核对",
+                        "reason": "outcome_unknown",
+                    }
                 if any(word in info_msg for word in ("课程", "排课", "教学占用", "教学排课占用")):
                     return _skip_course_occupied(info_msg)
-                if "验证码" in info_msg:
-                    logger.warning("提示验证码不匹配，正在重新获取新验证码...")
-                    try:
-                        time.sleep(0.2)
-                        img_bytes = self.api.get_captcha()
-                        new_code = str(self.solver.solve(img_bytes) or "")
-                        if len(new_code) != 4:
-                            return {"success": False, "info": "验证码识别失败，未再次提交预约", "reason": "captcha_failed"}
-                        captcha_code = new_code
-                        logger.info(f"重新拉取并识别出新验证码: '{captcha_code}'")
-                    except Exception as e:
-                        logger.error("重新获取验证码发生异常: %s", type(e).__name__)
-                        return {"success": False, "info": "验证码获取失败，未再次提交预约", "reason": "captcha_failed"}
+                if _is_captcha_error(info_msg):
+                    if attempt + 1 >= retry_count:
+                        logger.warning("最后一次预约提交仍提示验证码错误，结束重试")
+                        break
+                    logger.warning("提示验证码不匹配，正在重新获取文字点选验证码...")
+                    time.sleep(0.2)
+                    new_verification, captcha_failure = self._obtain_clickword_verification()
+                    if captcha_failure is not None:
+                        return captcha_failure
+                    if not new_verification:
+                        return {"success": False, "info": "文字点选验证码识别失败，未再次提交预约", "reason": "captcha_failed"}
+                    captcha_verification = new_verification
+                    logger.info("已重新通过文字点选验证")
                 elif "频繁" in info_msg:
+                    if attempt + 1 >= retry_count:
+                        logger.warning("最后一次预约提交仍提示操作频繁，结束重试")
+                        break
                     time.sleep(1.0)
                 elif "满" in info_msg or "超额" in info_msg:
                     return {
@@ -459,7 +665,11 @@ class BookingEngine:
                     status_callback(attempt, f"⚠️ 课程占用跳过: {res.get('info')}")
                 return res
 
-            if res.get("reason") in ("outcome_unknown", "booking_in_progress", "precheck_error"):
+            reason = res.get("reason")
+            if reason in ("outcome_unknown", "booking_in_progress", "precheck_error",
+                          "captcha_unsupported", "captcha_unavailable"):
+                return res
+            if reason == "not_appointable" and not res.get("capacity_full"):
                 return res
 
             if not res.get("full"):

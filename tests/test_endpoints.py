@@ -152,13 +152,17 @@ def test_add_order(mock_client):
             interval_time="19:30-21:00",
             interval_id="3080",
             area_id="67",
-            captcha="daxs"
+            captcha_verification="captcha-verification-test"
         )
         assert result["status"] == 1
         assert result["info"] == "预约成功"
         assert mock_post.called
         call_kwargs = mock_post.call_args[1]
-        assert call_kwargs["data"]["captcha"] == "daxs"
+        assert call_kwargs["data"]["captchaVerification"] == "captcha-verification-test"
+        assert "captcha" not in call_kwargs["data"]
+        assert "uids" not in call_kwargs["data"]
+        assert list(call_kwargs["data"])[-4:] == [
+            "category_id", "captchaVerification", "is_vip", "pay_type"]
         assert call_kwargs["data"]["stadium_id"] == 16
         assert call_kwargs["data"]["details[0][interval_id]"] == "3080"
 
@@ -174,29 +178,55 @@ def test_my_subscribe(mock_client):
         assert res["status"] == 1
         assert mock_post.call_args[1]["data"]["p"] == 1
 
-def test_generate_captcha_sign():
-    # Verify MD5 signature formula
-    sign = XdtyApi.generate_captcha_sign(r=0.5, t=1700000000, uid="1073507")
-    assert isinstance(sign, str)
-    assert len(sign) == 32
-
-def test_get_captcha(mock_client):
-    api = XdtyApi(mock_client, uid="1073507")
-    with patch.object(mock_client.session, 'get') as mock_get:
+def test_get_clickword_captcha(mock_client):
+    api = XdtyApi(mock_client)
+    with patch.object(mock_client.session, 'post') as mock_post:
         mock_resp = Mock()
         mock_resp.status_code = 200
-        mock_resp.headers = {"content-type": "image/png"}
-        mock_resp.content = b"\x89PNG\r\n\x1a\nfake_image"
-        mock_get.return_value = mock_resp
+        mock_resp.json.return_value = {
+            "status": 1,
+            "info": "",
+            "data": {
+                "captchaType": "clickWord",
+                "originalImageBase64": "iVBORw0KGgo=",
+                "secretKey": "brn4qryc2q722iit",
+                "wordList": ["仿", "刮", "封"],
+                "challengeToken": "challenge-token",
+                "expiresIn": 180,
+            },
+        }
+        mock_post.return_value = mock_resp
 
-        data = api.get_captcha()
-        assert data.startswith(b"\x89PNG")
-        assert mock_get.called
-        call_url, call_kwargs = mock_get.call_args
-        assert "public/index.php/index/index/captcha" in call_url[0]
-        assert "sign" in call_kwargs["params"]
-        assert "r" in call_kwargs["params"]
-        assert "t" in call_kwargs["params"]
+        res = api.get_clickword_captcha()
+        assert res["status"] == 1
+        assert mock_post.called
+        call_url, call_kwargs = mock_post.call_args
+        assert call_url[0].endswith("public/index.php/index/Captcha/get")
+        assert call_kwargs["data"] is None
+
+
+def test_check_clickword_captcha(mock_client):
+    api = XdtyApi(mock_client)
+    with patch.object(mock_client.session, 'post') as mock_post:
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "status": 1,
+            "info": "验证通过",
+            "data": {"captchaVerification": "verified", "expiresIn": 176},
+        }
+        mock_post.return_value = mock_resp
+
+        res = api.check_clickword_captcha("challenge-token", "encrypted-point-json")
+        assert res["status"] == 1
+        assert res["data"]["captchaVerification"] == "verified"
+        call_url, call_kwargs = mock_post.call_args
+        assert call_url[0].endswith("public/index.php/index/Captcha/check")
+        assert list(call_kwargs["data"]) == [
+            "captchaType", "challengeToken", "pointJson"]
+        assert call_kwargs["data"]["captchaType"] == "clickWord"
+        assert call_kwargs["data"]["challengeToken"] == "challenge-token"
+        assert call_kwargs["data"]["pointJson"] == "encrypted-point-json"
 
 def test_get_uid_auto(mock_client):
     api = XdtyApi(mock_client)

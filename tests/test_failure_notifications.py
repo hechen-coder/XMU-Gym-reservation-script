@@ -143,3 +143,26 @@ def test_engine_reports_real_query_failure_instead_of_slot_not_found():
     assert result["success"] is False
     assert "登录信息失效" in result["info"]
     assert "未找到指定时段" not in result["info"]
+
+
+@pytest.mark.parametrize("failure", [
+    {"success": False, "reason": "captcha_unsupported", "info": "不支持的验证码类型"},
+    {"success": False, "reason": "captcha_unavailable", "info": "本地识别不可用"},
+    {"success": False, "reason": "not_appointable", "info": "当前场馆不可预约"},
+])
+def test_scheduler_clears_remaining_priorities_on_unrecoverable_failure(failure):
+    notifier = Mock()
+    scheduler = _scheduler(notifier)
+    scheduler.next_booking = (
+        datetime(2026, 9, 18, 7), "2026-09-19", ["16:30-18:00", "18:00-19:30"])
+
+    with patch("xdty_booking.core.scheduler.datetime", wraps=datetime) as clock, \
+         patch.object(scheduler, "ensure_valid_session", return_value=True), \
+         patch("xdty_booking.core.scheduler.TimeSync.get_server_time_offset", return_value=0), \
+         patch("xdty_booking.core.scheduler.TimeSync.wait_until"), \
+         patch("xdty_booking.core.scheduler.BookingEngine") as engine:
+        clock.now.return_value = datetime(2026, 9, 18, 6, 59, 40)
+        engine.return_value.execute_booking.return_value = failure
+        scheduler._run_once()
+
+    assert engine.return_value.execute_booking.call_count == 1
