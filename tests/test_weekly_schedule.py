@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
@@ -16,7 +16,9 @@ from xdty_booking.web.server import GymStatusHandler, SchedulerManager, query_gy
     ('2026-09-19 06:00:00', 0, {'6': '16:30-18:00'}, '2026-09-19 07:00:00', '2026-09-19', '16:30-18:00'),
 ])
 def test_weekly_plan_uses_visit_weekday_and_skips_unplanned_days(now, offset, plan, run_at, visit, slot):
-    cfg = AppConfig(scheduler=SchedulerConfig(weekly_enabled=True, weekly_plan=plan))
+    cfg = AppConfig(scheduler=SchedulerConfig(
+        weekly_enabled=True, weekly_plan=plan,
+        target_delay_min_seconds=0, target_delay_max_seconds=0))
     cfg.target.target_date_offset = offset
     result = next_scheduled_booking(cfg, datetime.fromisoformat(now))
     assert result == (datetime.fromisoformat(run_at), visit, [slot])
@@ -33,6 +35,30 @@ def test_invalid_plan_does_not_overwrite_config(tmp_path, plan):
     assert path.read_text() == original
 
 
+def test_default_target_delay_is_random_per_day_and_stable_within_day():
+    cfg = AppConfig()
+    first = next_scheduled_booking(cfg, datetime(2026, 9, 18, 6))
+    second = next_scheduled_booking(cfg, datetime(2026, 9, 18, 6, 30))
+    assert first == second
+    assert datetime(2026, 9, 18, 7, 1) <= first[0] <= datetime(2026, 9, 18, 7, 2)
+    times = {next_scheduled_booking(cfg, datetime(2026, 9, day, 6))[0].time()
+             for day in range(1, 8)}
+    assert len(times) > 1
+
+
+def test_delayed_target_today_is_not_skipped_when_still_ahead():
+    cfg = AppConfig()
+    target = next_scheduled_booking(cfg, datetime(2026, 9, 18, 6))[0]
+    again = next_scheduled_booking(cfg, target - timedelta(seconds=1))[0]
+    assert again == target
+
+
+def test_target_delay_is_disabled_explicitly():
+    cfg = AppConfig(scheduler=SchedulerConfig(
+        target_delay_min_seconds=0, target_delay_max_seconds=0))
+    assert next_scheduled_booking(cfg, datetime(2026, 9, 18, 6))[0] == datetime(2026, 9, 18, 7)
+
+
 def test_plan_round_trip_preserves_credentials_and_normalizes_yaml_weekdays(tmp_path):
     path = tmp_path / 'config.yaml'
     path.write_text('auth:\n  phpsessid: keep-me\n')
@@ -44,7 +70,9 @@ def test_plan_round_trip_preserves_credentials_and_normalizes_yaml_weekdays(tmp_
 
 @pytest.mark.parametrize('outcome', ['success', 'full', 'exception'])
 def test_weekly_scheduler_continues_after_failure_and_never_repeats_a_run(outcome):
-    cfg = AppConfig(scheduler=SchedulerConfig(weekly_enabled=True, weekly_plan={'6': '16:30-18:00', '7': '18:00-19:30'}))
+    cfg = AppConfig(scheduler=SchedulerConfig(
+        weekly_enabled=True, weekly_plan={'6': '16:30-18:00', '7': '18:00-19:30'},
+        target_delay_min_seconds=0, target_delay_max_seconds=0))
     scheduler = BookingScheduler(cfg, Mock(), Mock(), Mock(), Mock())
     seen = []
 
@@ -137,7 +165,9 @@ def test_waking_late_after_precheck_does_not_submit_old_booking():
 def test_running_weekly_plan_exposes_visit_date_and_blocks_edits(tmp_path):
     path = tmp_path / 'config.yaml'
     path.write_text('{}')
-    save_target_and_scheduler_config(str(path), scheduler_updates={'weekly_enabled': True, 'weekly_plan': {'6': '16:30-18:00'}})
+    save_target_and_scheduler_config(str(path), scheduler_updates={
+        'weekly_enabled': True, 'weekly_plan': {'6': '16:30-18:00'},
+        'target_delay_min_seconds': 0, 'target_delay_max_seconds': 0})
     original = path.read_text()
     manager = SchedulerManager()
     handler = GymStatusHandler.__new__(GymStatusHandler)
@@ -169,7 +199,8 @@ def test_running_weekly_plan_exposes_visit_date_and_blocks_edits(tmp_path):
 def test_date_override_replaces_planned_slot_without_touching_plan():
     cfg = AppConfig(scheduler=SchedulerConfig(
         weekly_enabled=True, weekly_plan={'3': '18:00-19:30'},
-        date_overrides={'2026-09-23': '15:00-16:30', '2026-09-25': '16:30-18:00'}))
+        date_overrides={'2026-09-23': '15:00-16:30', '2026-09-25': '16:30-18:00'},
+        target_delay_min_seconds=0, target_delay_max_seconds=0))
 
     # 09-23（周三）计划 18:00-19:30，特例改为 15:00-16:30
     assert next_scheduled_booking(cfg, datetime(2026, 9, 21, 17)) == (datetime(2026, 9, 22, 7), '2026-09-23', ['15:00-16:30'])

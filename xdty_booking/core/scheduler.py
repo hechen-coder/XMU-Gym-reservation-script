@@ -41,18 +41,39 @@ def slots_text(slots: List[str], brief: bool = False) -> str:
     return " > ".join(slots)
 
 
+def _target_delay_seconds(cfg: AppConfig, base_dt: datetime, target_time: str) -> int:
+    """按日期稳定地为当天目标时刻生成随机延后秒数。
+
+    同一天多次查询（界面展示下一次执行时间、调度线程实际等待）必须得到
+    同一个结果，因此用日期和基准时刻作为随机种子，而不是每次重新抽取。
+    """
+    min_delay = cfg.scheduler.target_delay_min_seconds
+    max_delay = cfg.scheduler.target_delay_max_seconds
+    if max_delay <= 0:
+        return 0
+    seed = f"{base_dt.date().isoformat()}|{target_time}"
+    return random.Random(seed).randint(min_delay, max_delay)
+
+
 def next_scheduled_booking(cfg: AppConfig, now: datetime, target_time: Optional[str] = None):
     """返回下次开抢时间、入场日期和按优先级排序的时段列表；星期按入场日期计算。"""
-    hour, minute, second = map(int, (target_time or cfg.scheduler.target_time).split(":"))
-    run_at = now.replace(hour=hour, minute=minute, second=second, microsecond=0)
-    if run_at <= now:
-        run_at += timedelta(days=1)
+    time_str = target_time or cfg.scheduler.target_time
+    hour, minute, second = map(int, time_str.split(":"))
+    base_dt = now.replace(hour=hour, minute=minute, second=second, microsecond=0)
+    # 先按当天的随机延后判断今天是否还有机会，再决定是否顺延到次日；
+    # 避免 07:00 后不久启动时忽略今天的随机延后窗口。
+    while True:
+        run_at = base_dt + timedelta(seconds=_target_delay_seconds(cfg, base_dt, time_str))
+        if run_at > now:
+            break
+        base_dt += timedelta(days=1)
     for _ in range(7):
         visit_date = (run_at + timedelta(days=cfg.target.target_date_offset)).date().isoformat()
         slots = planned_slots(cfg, visit_date)
         if slots:
             return run_at, visit_date, slots
-        run_at += timedelta(days=1)
+        base_dt += timedelta(days=1)
+        run_at = base_dt + timedelta(seconds=_target_delay_seconds(cfg, base_dt, time_str))
     raise ValueError("每周计划至少需要设置一天")
 
 def set_windows_keep_awake(enable: bool = True):

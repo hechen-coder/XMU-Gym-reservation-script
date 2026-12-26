@@ -32,6 +32,8 @@ class TestSchedulerWeb(unittest.TestCase):
             },
             "scheduler": {
                 "target_time": "07:00:00",
+                "target_delay_min_seconds": 0,
+                "target_delay_max_seconds": 0,
                 "fallback_nearest": True,
                 "pre_check_minutes": 5
             }
@@ -182,7 +184,7 @@ class TestSchedulerWeb(unittest.TestCase):
         self.assertIn("● 登录有效", html)
         self.assertIn("每 30 秒刷新", html)
         self.assertIn("重新登录", html)
-        self.assertIn("默认于每天 07:00 尝试预约次日场次", html)
+        self.assertIn("默认在每天 07:00 后随机延后约 1～2 分钟尝试预约次日场次", html)
         self.assertNotIn("系统将在抢票前 5 分钟", html)
         self.assertNotIn("防休眠守护", html)
         self.assertIn("翔安校区健身房", html)
@@ -199,7 +201,8 @@ class TestSchedulerWeb(unittest.TestCase):
         self.assertIn("12:00-13:30", html)
         self.assertIn("schedTargetTimeInput", html)
         self.assertIn("setTargetTime", html)
-        self.assertIn("07:00:00 (常规)", html)
+        self.assertIn("07:00 起随机延后（推荐）", html)
+        self.assertNotIn("07:00:00 (常规)", html)
 
         # 1.1 Siming campus dashboard rendering
         data_siming = dict(data)

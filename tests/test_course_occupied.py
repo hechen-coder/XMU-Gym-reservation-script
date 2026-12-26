@@ -132,7 +132,9 @@ def test_snipe_booking_stops_on_course_occupied():
 def test_scheduler_notifies_when_course_occupied():
     cfg = AppConfig(
         target=TargetConfig(stadium_name="翔安校区健身房", preferred_time="16:30-18:00"),
-        scheduler=SchedulerConfig(target_time="07:00:00", pre_check_minutes=5, release_grace_seconds=0),
+        scheduler=SchedulerConfig(
+            target_time="07:00:00", pre_check_minutes=5, release_grace_seconds=0,
+            target_delay_min_seconds=0, target_delay_max_seconds=0),
         notify=NotifyConfig(enabled=True)
     )
     api = Mock()

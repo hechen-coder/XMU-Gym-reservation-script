@@ -1350,7 +1350,7 @@ def render_dashboard(data: dict) -> str:
                         <span>预约规则说明</span>
                     </div>
                     <div style="color: #1e40af; font-size: 13px; line-height: 1.6;">
-                        系统<strong>默认于每天 07:00 尝试预约次日场次</strong>，具体执行时间以当前设置为准。<br>
+                        系统<strong>默认在每天 07:00 后随机延后约 1～2 分钟尝试预约次日场次</strong>，具体执行时间以当前设置为准。<br>
                         <em>例如：使用默认设置时，周一执行的任务预约周二入场。</em>
                     </div>
                 </div>
@@ -1410,7 +1410,7 @@ def render_dashboard(data: dict) -> str:
                         <span><input type="checkbox" id="schedWeeklyEnabled" {'checked' if weekly_enabled else ''} onchange="toggleWeeklyPlan()"> 按每周计划循环预约</span>
                     </label>
                     <div id="weeklyPlanFields" style="display: {'block' if weekly_enabled else 'none'};">
-                        <p style="font-size: 13px; color: #475569; line-height: 1.7;">按<strong>入场日期</strong>填写，每天最多设置 3 个时段，系统<strong>从左到右依次尝试预约</strong>。不填写时段表示当天不预约。首选满额或被课程占用时，尝试下一个备选，仅预约您填写的时段。默认 07:00 执行时，周六入场的场次在周五尝试预约；结果通过已配置的通知渠道发送。</p>
+                        <p style="font-size: 13px; color: #475569; line-height: 1.7;">按<strong>入场日期</strong>填写，每天最多设置 3 个时段，系统<strong>从左到右依次尝试预约</strong>。不填写时段表示当天不预约。首选满额或被课程占用时，尝试下一个备选，仅预约您填写的时段。默认 07:00 后随机延迟执行时，周六入场的场次在周五尝试预约；结果通过已配置的通知渠道发送。</p>
                         <div style="display: grid; grid-template-columns: 48px repeat({MAX_PRIORITY_SLOTS}, minmax(0, 1fr)); gap: 8px; align-items: center;">
                             <span></span><span style="font-size: 12px; color: #64748b;">首选</span><span style="font-size: 12px; color: #64748b;">备选 1</span><span style="font-size: 12px; color: #64748b;">备选 2</span>
                             {weekly_rows_html}
@@ -1441,16 +1441,16 @@ def render_dashboard(data: dict) -> str:
                 <!-- 每天开抢触发时刻 (开放自定义，如 07:01:34) -->
                 <div class="form-group">
                     <div class="form-label">
-                        <span>⏰ 每日执行时间（精确到秒）</span>
-                        <span style="font-size: 12px; font-weight: normal; color: #64748b;">系统将在设定时间尝试提交预约</span>
+                        <span>⏰ 每日基准时间（实际随机延后）</span>
+                        <span style="font-size: 12px; font-weight: normal; color: #64748b;">在基准时间后随机延后约 1～2 分钟提交，不建议准点执行</span>
                     </div>
                     <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                         <input type="text" id="schedTargetTimeInput" class="form-input" style="max-width: 170px; font-family: monospace; font-size: 14px; font-weight: 600;" placeholder="07:00:00" value="{_html(current_target_time)}">
                         <div style="display: flex; gap: 6px;">
-                            <button type="button" class="btn-action" style="font-size: 12px; padding: 6px 10px;" onclick="setTargetTime('07:00:00')">07:00:00 (常规)</button>
+                            <button type="button" class="btn-action" style="font-size: 12px; padding: 6px 10px;" onclick="setTargetTime('07:00:00')">07:00 起随机延后（推荐）</button>
                         </div>
                     </div>
-                    <p style="font-size: 12px; color: #64748b; margin-top: 5px; margin-bottom: 0;">支持格式为 <code>HH:MM:SS</code>（如 <code>07:00:00</code>），请根据场馆的名额开放时间设置。</p>
+                    <p style="font-size: 12px; color: #64748b; margin-top: 5px; margin-bottom: 0;">支持格式为 <code>HH:MM:SS</code>（如 <code>07:00:00</code>）。这里的基准时间之后还会随机延后，避免每天固定在同一个秒点提交。</p>
                 </div>
                 <input type="hidden" id="schedTargetDateOffset" value="{_html(target_config.get('target_date_offset', 1))}">
 
