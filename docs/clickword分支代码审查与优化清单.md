@@ -4,7 +4,7 @@
 - **审查范围**：`main (5282ef3)..feature/clickword-captcha (8dadfb2)`（共 2 个提交，涉及 34 个文件）
 - **基线验证**：`git diff --check` 无格式告警；离线回归测试 `320 passed`（依赖本地未入库抓包图的 5 个用例跳过）
 - **清单原则**：
-  - **第一部分（本轮进行优化）**：仅聚焦本分支修改涉及的**核心代码功能、边界正确性、抢票关键路径耗时与打包运行可用性**（共 13 项，`F-01` ~ `F-13`）。
+  - **第一部分（本轮进行优化）**：仅聚焦本分支修改涉及的**核心代码功能、边界正确性、预约关键路径耗时与打包运行可用性**（共 13 项，`F-01` ~ `F-13`）。
   - **第二部分（本轮不进行优化）**：离线实验脚本、依赖去重、仓库元数据、Git 历史拆分与纯文档同步等非核心功能项，完整列出备查并统一标注 **【本轮不进行优化】**（共 6 项，`N-01` ~ `N-06`）。
 
 ---
@@ -14,7 +14,7 @@
 优先级定义：
 - **P0**：明确功能缺陷（逻辑错位、异常被静默吞没、非法输入未拦截）
 - **P1**：流程健壮性与兼容层边界缺陷（错误恢复联动、重试浪费、垫片通道序、CLI 行为）
-- **P2**：抢票关键路径耗时优化、发布包功能自检与功能单测补强
+- **P2**：预约关键路径耗时优化、发布包功能自检与功能单测补强
 
 ### 总览表
 
@@ -30,7 +30,7 @@
 | F-08 | P1 | `xdty_booking/solver/cv2_shim.py:27-29, 48-53`<br>`packaging/hook-cv2-mock.py:1-5` | `cv2_shim.imdecode` 的 `IMREAD_UNCHANGED` RGBA 通道序误转为 `ABGR`（应为 `BGRA`）；空 `cv2` 桩在直接调用 `ddddocr` 检测时存在顺序耦合 | 本轮修复 |
 | F-09 | P1 | `main.py:298-316` | `main.py test-captcha` 未预检/恢复登录态，也未检查 `Captcha/get` 的 `status`，会话过期时误报“验证码图片为空” | 本轮修复 |
 | F-10 | P1 | `xdty_booking/solver/clickword.py:187-191`<br>`xdty_booking/solver/captcha_solver.py:143-154, 177` | `wordList` 未做首尾空白清洗；`_save_image` 直接拼接远端 `wordList` 作为文件名，缺少非法字符过滤 | 本轮修复 |
-| F-11 | P2 | `xdty_booking/solver/captcha_solver.py:128-137`<br>`xdty_booking/core/scheduler.py:317-328` | `common_det.onnx`（20 MB）未在定时任务预检阶段预热，推迟到 `07:00:00` 抢票窗口内冷启动加载 | 本轮优化 |
+| F-11 | P2 | `xdty_booking/solver/captcha_solver.py:128-137`<br>`xdty_booking/core/scheduler.py:317-328` | `common_det.onnx`（20 MB）未在定时任务预检阶段预热，推迟到 `07:00:00` 预约窗口内冷启动加载 | 本轮优化 |
 | F-12 | P2 | `xdty_booking/runtime/diagnostics.py:37-49`<br>`packaging/XMU_Gym_Booking.spec:33-39, 118-128` | 冻结包 `self-test` 未校验 `encrypt_point_json` 加密链路且检测断言可能假阳性；`spec` 未强制双模型齐全及显式声明 `ciphers` | 本轮优化 |
 | F-13 | P2 | `xdty_booking/solver/clickword.py:112-127`<br>`tests/` | 字形概率兜底轮次由贪心改为微秒级最优二分匹配；补齐不依赖本地未入库抓包图的独立功能单测（含 `cv2_shim`） | 本轮优化 |
 
@@ -130,7 +130,7 @@
   - 在 `solve_clickword_image` 入口将 `words` 规范化为 `[w.strip() for w in words]` 后再校验非空；
   - 在 `_save_image` 中使用正则过滤 `label` 中的非安全字符（仅保留中英文、数字、下划线和连字符）。
 
-#### F-11（P2）：早 7 点抢票前在预检阶段预热 `common_det.onnx` 检测模型
+#### F-11（P2）：早间定时预约前在预检阶段预热 `common_det.onnx` 检测模型
 - **位置**：`xdty_booking/solver/captcha_solver.py:128-137`、`xdty_booking/core/scheduler.py:317-328`
 - **现状与影响**：
   - `CaptchaSolver.__init__` 仅初始化了识别模型 `common_old.onnx`（约 13 MB），未加载检测模型 `common_det.onnx`（约 20 MB）。
