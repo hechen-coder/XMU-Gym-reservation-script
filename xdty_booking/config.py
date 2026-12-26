@@ -198,8 +198,6 @@ class TargetConfig:
 @dataclass
 class SchedulerConfig:
     target_time: str = "07:00:00"
-    target_delay_min_seconds: int = 60   # 基准目标时刻后随机延后下限（秒）
-    target_delay_max_seconds: int = 120  # 基准目标时刻后随机延后上限（秒）
     advance_ms: int = 200
     target_jitter_ms: int = 300         # 目标时刻前后随机浮动上限（毫秒）
     precheck_jitter_seconds: int = 30   # 预检时刻随机延后上限（秒）
@@ -268,12 +266,6 @@ class SchedulerConfig:
             raise ValueError("scheduler.release_grace_seconds 必须在 0 至 600 秒之间")
         if type(self.advance_ms) is not int or not 0 <= self.advance_ms <= 1000:
             raise ValueError("scheduler.advance_ms 必须在 0 至 1000 毫秒之间")
-        for name in ("target_delay_min_seconds", "target_delay_max_seconds"):
-            value = getattr(self, name)
-            if type(value) is not int or not 0 <= value <= 600:
-                raise ValueError(f"scheduler.{name} 必须在 0 至 600 秒之间")
-        if self.target_delay_max_seconds < self.target_delay_min_seconds:
-            raise ValueError("scheduler.target_delay_max_seconds 不能小于 target_delay_min_seconds")
         if type(self.target_jitter_ms) is not int or not 0 <= self.target_jitter_ms <= 2000:
             raise ValueError("scheduler.target_jitter_ms 必须在 0 至 2000 毫秒之间")
         if type(self.precheck_jitter_seconds) is not int or not 0 <= self.precheck_jitter_seconds <= 300:

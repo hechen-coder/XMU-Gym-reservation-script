@@ -150,15 +150,9 @@ def test_snipe_poll_interval_options_and_jitter_defaults():
     assert SNIPE_DEFAULT_POLL_INTERVAL == 20
     sc = SchedulerConfig()
     assert sc.target_jitter_ms == 300
-    assert sc.target_delay_min_seconds == 60
-    assert sc.target_delay_max_seconds == 120
     assert sc.precheck_jitter_seconds == 30
     with pytest.raises(ValueError):
         SchedulerConfig(target_jitter_ms=-1)
-    with pytest.raises(ValueError):
-        SchedulerConfig(target_delay_min_seconds=121, target_delay_max_seconds=120)
-    with pytest.raises(ValueError):
-        SchedulerConfig(target_delay_max_seconds=601)
     with pytest.raises(ValueError):
         SchedulerConfig(target_jitter_ms=2001)
     with pytest.raises(ValueError):

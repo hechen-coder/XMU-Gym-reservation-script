@@ -15,8 +15,6 @@ FULL = {'success': False, 'info': '该时段目前无空闲名额 (已约满 30/
 
 
 def run_once(cfg, results):
-    cfg.scheduler.target_delay_min_seconds = 0
-    cfg.scheduler.target_delay_max_seconds = 0
     scheduler = BookingScheduler(cfg, Mock(), Mock(), Mock(), Mock(), notifier=Mock())
     with patch('xdty_booking.core.scheduler.datetime', wraps=datetime) as clock, \
          patch.object(scheduler, 'ensure_valid_session', return_value=True), \
@@ -53,8 +51,7 @@ def test_still_locked_after_grace_period_is_course_occupied():
 # 时钟停在 2026-09-22 06:59:40，入场日期为次日 09-23（周三）
 def priority_cfg(*slots, grace=600):
     return AppConfig(scheduler=SchedulerConfig(
-        weekly_enabled=True, weekly_plan={'3': list(slots)}, release_grace_seconds=grace,
-        target_delay_min_seconds=0, target_delay_max_seconds=0))
+        weekly_enabled=True, weekly_plan={'3': list(slots)}, release_grace_seconds=grace))
 
 
 def attempted_slots(booking):

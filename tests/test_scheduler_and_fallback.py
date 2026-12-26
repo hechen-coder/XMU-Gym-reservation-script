@@ -142,8 +142,6 @@ def test_scheduler_silent_run_flow():
     cfg = AppConfig()
     cfg.auth.auto_harvest_enabled = True
     cfg.scheduler.pre_check_minutes = 5
-    cfg.scheduler.target_delay_min_seconds = 0
-    cfg.scheduler.target_delay_max_seconds = 0
     session_mgr = Mock()
     client = Mock()
     api = Mock()

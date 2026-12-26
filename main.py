@@ -36,7 +36,7 @@ def build_cli_parser():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 使用示例:
-  python main.py schedule                  # 早上 07:00 后随机延迟抢次日名额 (提前自检自愈+就近时段降级+通知)
+  python main.py schedule                  # 按配置时刻抢次日名额 (提前自检自愈+就近时段降级+通知)
   python main.py web [--port 8080]         # 启动 Web 平台 (企业微信扫码登录+实时查询+一键预约抢票)
   python main.py book                      # 立即执行一次预约抢票 (首选满则自动就近降级)
   python main.py book --watch              # 开启捡漏监听秒杀 (断线/过期自动自愈，出票立马秒杀)
@@ -108,7 +108,7 @@ def build_cli_parser():
     parser.add_argument(
         "--target-time",
         default=None,
-        help="覆盖定时抢票基准时刻 (如 07:00:00；实际执行还会随机延后，默认读取 scheduler.target_time)"
+        help="覆盖定时抢票准确时刻 (如 07:01:34，默认读取配置文件 scheduler.target_time)"
     )
     parser.add_argument(
         "action",
