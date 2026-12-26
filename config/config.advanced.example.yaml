@@ -77,8 +77,8 @@ scheduler:
 captcha:
   # 取图后到提交点选校验前的随机等待范围（毫秒）
   # 服务端只能看到“取图 -> 提交校验”的总耗时，模型推理本身不可见
-  human_delay_min_ms: 300
-  human_delay_max_ms: 900
+  human_delay_min_ms: 1000
+  human_delay_max_ms: 2000
 
 # 抢票成功即时通知提醒配置
 notify:

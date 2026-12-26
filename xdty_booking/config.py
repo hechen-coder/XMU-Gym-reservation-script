@@ -356,8 +356,8 @@ class WeChatConfig:
 
 @dataclass
 class CaptchaConfig:
-    human_delay_min_ms: int = 300
-    human_delay_max_ms: int = 900
+    human_delay_min_ms: int = 1000
+    human_delay_max_ms: int = 2000
 
     def __post_init__(self):
         for name in ("human_delay_min_ms", "human_delay_max_ms"):

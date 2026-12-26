@@ -169,8 +169,8 @@ def test_snipe_poll_interval_options_and_jitter_defaults():
 
 def test_captcha_human_delay_config(tmp_path):
     from xdty_booking.config import CaptchaConfig
-    assert CaptchaConfig().human_delay_min_ms == 300
-    assert CaptchaConfig().human_delay_max_ms == 900
+    assert CaptchaConfig().human_delay_min_ms == 1000
+    assert CaptchaConfig().human_delay_max_ms == 2000
     with pytest.raises(ValueError):
         CaptchaConfig(human_delay_min_ms=500, human_delay_max_ms=400)
     with pytest.raises(ValueError):
