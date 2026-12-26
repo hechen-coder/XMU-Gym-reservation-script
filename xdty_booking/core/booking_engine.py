@@ -229,6 +229,15 @@ class BookingEngine:
                     time.sleep(random.uniform(0.15, 0.3))
                 continue
 
+            # 本地模型识别很快，但服务端能看到“取图 → 提交校验”的总耗时。
+            # 加入可配置的短暂随机等待，避免每次都呈现机械化的固定快速完成。
+            delay_ms = random.randint(
+                self.cfg.captcha.human_delay_min_ms,
+                self.cfg.captcha.human_delay_max_ms)
+            if delay_ms > 0:
+                logger.debug("模拟人工点选耗时: %s ms", delay_ms)
+                time.sleep(delay_ms / 1000.0)
+
             try:
                 check_res = self.api.check_clickword_captcha(
                     challenge_token=challenge_token,

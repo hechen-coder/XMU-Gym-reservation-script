@@ -347,6 +347,22 @@ class WeChatConfig:
             raise ValueError("微信凭据和状态文件路径不能为空")
 
 @dataclass
+class CaptchaConfig:
+    human_delay_min_ms: int = 300
+    human_delay_max_ms: int = 900
+
+    def __post_init__(self):
+        for name in ("human_delay_min_ms", "human_delay_max_ms"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"captcha.{name} 必须是非负整数")
+        if self.human_delay_max_ms < self.human_delay_min_ms:
+            raise ValueError("captcha.human_delay_max_ms 不能小于 human_delay_min_ms")
+        if self.human_delay_max_ms > 10000:
+            raise ValueError("captcha.human_delay_max_ms 不能超过 10000 毫秒")
+
+
+@dataclass
 class NotifyConfig:
     enabled: bool = False
     channel: str = "email"  # email, pushplus, serverchan, bark, feishu, all
@@ -365,6 +381,7 @@ class AppConfig:
     auth: AuthConfig = field(default_factory=AuthConfig)
     target: TargetConfig = field(default_factory=TargetConfig)
     scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
+    captcha: CaptchaConfig = field(default_factory=CaptchaConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
 
 def _build_dataclass(cls, data: Optional[Dict[str, Any]]):
@@ -386,8 +403,9 @@ def load_config(config_path: str = "config/config.yaml") -> AppConfig:
     auth_data = data.get("auth") or {}
     target_data = data.get("target") or {}
     scheduler_data = data.get("scheduler") or {}
+    captcha_data = data.get("captcha") or {}
     notify_data = data.get("notify") or {}
-    if any(not isinstance(section, dict) for section in (auth_data, target_data, scheduler_data, notify_data)):
+    if any(not isinstance(section, dict) for section in (auth_data, target_data, scheduler_data, captcha_data, notify_data)):
         raise ValueError("配置分区必须是映射")
 
     # 递归构建 NotifyConfig (支持 pushplus_token 极简单行写法与统一发信箱收件人极简写法)
@@ -493,6 +511,7 @@ def load_config(config_path: str = "config/config.yaml") -> AppConfig:
         auth=_build_dataclass(AuthConfig, auth_data),
         target=target_cfg,
         scheduler=_build_dataclass(SchedulerConfig, scheduler_data),
+        captcha=_build_dataclass(CaptchaConfig, captcha_data),
         notify=notify_cfg
     )
 

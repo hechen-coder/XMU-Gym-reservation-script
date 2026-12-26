@@ -161,6 +161,22 @@ def test_snipe_poll_interval_options_and_jitter_defaults():
         SchedulerConfig(pre_check_minutes=1, precheck_jitter_seconds=60)
 
 
+def test_captcha_human_delay_config(tmp_path):
+    from xdty_booking.config import CaptchaConfig
+    assert CaptchaConfig().human_delay_min_ms == 300
+    assert CaptchaConfig().human_delay_max_ms == 900
+    with pytest.raises(ValueError):
+        CaptchaConfig(human_delay_min_ms=500, human_delay_max_ms=400)
+    with pytest.raises(ValueError):
+        CaptchaConfig(human_delay_max_ms=10001)
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("captcha:\n  human_delay_min_ms: 0\n  human_delay_max_ms: 0\n", encoding="utf-8")
+    cfg = load_config(str(cfg_file))
+    assert cfg.captcha.human_delay_min_ms == 0
+    assert cfg.captcha.human_delay_max_ms == 0
+
+
 def test_save_target_and_scheduler_custom_target_time(tmp_path):
     from xdty_booking.config import save_target_and_scheduler_config
     config_file = tmp_path / "config.yaml"

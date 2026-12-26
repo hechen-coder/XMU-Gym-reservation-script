@@ -151,7 +151,10 @@ def test_captcha_get_and_check_response_fields_flow_into_verification():
     }
     solver = Mock()
     solver.solve_clickword.return_value = "point-json-cipher"
-    engine = BookingEngine(api=api, captcha_solver=solver, config=AppConfig())
+    cfg = AppConfig()
+    cfg.captcha.human_delay_min_ms = 0
+    cfg.captcha.human_delay_max_ms = 0
+    engine = BookingEngine(api=api, captcha_solver=solver, config=cfg)
 
     verification, failure = engine._obtain_clickword_verification()
 

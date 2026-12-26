@@ -184,8 +184,24 @@ def _engine_for_captcha(retry_count=5):
     cfg = AppConfig()
     cfg.scheduler.retry_count = retry_count
     cfg.scheduler.retry_interval_ms = 10
+    cfg.captcha.human_delay_min_ms = 0
+    cfg.captcha.human_delay_max_ms = 0
     engine = BookingEngine(api=api, captcha_solver=solver, config=cfg)
     return api, solver, engine
+
+
+def test_captcha_human_delay_is_applied():
+    api, solver, engine = _engine_for_captcha()
+    engine.cfg.captcha.human_delay_min_ms = 200
+    engine.cfg.captcha.human_delay_max_ms = 400
+    api.add_order.return_value = {"status": 1, "info": "预约成功"}
+
+    with patch("xdty_booking.core.booking_engine.random.randint", return_value=350), \
+         patch("xdty_booking.core.booking_engine.time.sleep") as sleep:
+        result = engine.execute_booking(target_date="2026-09-12")
+
+    assert result["success"] is True
+    sleep.assert_any_call(0.35)
 
 
 def test_captcha_get_login_failure_stops_retry_and_preserves_info():

@@ -70,6 +70,13 @@ scheduler:
   # 准点前提前多少分钟自检 Session 有效性（若过期自动自愈）
   pre_check_minutes: 5
 
+# 验证码点击耗时模拟（可选）
+captcha:
+  # 取图后到提交点选校验前的随机等待范围（毫秒）
+  # 服务端只能看到“取图 -> 提交校验”的总耗时，模型推理本身不可见
+  human_delay_min_ms: 300
+  human_delay_max_ms: 900
+
 # 抢票成功即时通知提醒配置
 notify:
   # 是否开启抢票成功通知
