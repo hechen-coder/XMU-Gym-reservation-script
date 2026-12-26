@@ -3,8 +3,8 @@
 PyInstaller 打包构建规范 (Spec)
 目标：构建独立、免 Python 环境的厦大体育馆自动预约工具 (Windows x64)
 特点：
-1. 自动定位并打包 ddddocr 的全部 ONNX 模型文件；
-2. 排除 Anaconda 环境中无关的巨型机器学习与绘图库，大幅减小打包体积；
+1. 自动定位并打包 ddddocr 必需的检测与识别模型 (common_det.onnx + common_old.onnx)，排除冗余 beta 模型；
+2. 排除 Anaconda 环境中无关的巨型机器学习、绘图与 OpenCV 库（通过 cv2_shim 惰性兼容），大幅减小打包体积；
 3. 注入产品图标与 Windows 元信息。
 """
 

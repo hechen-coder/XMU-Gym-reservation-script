@@ -270,12 +270,16 @@ def main(argv=None):
         artifacts.append(build_installer(target, output, args.version, compiler))
     generate_sha256sums(artifacts, output)
     notes = ("# XMU Gym Booking v" + args.version + "\n\n"
-             "Includes the new WeChat Bot notification channel, QR pairing and notification settings.\n"
-             "Portable ZIP: extract the complete directory and run the included EXE.\n"
-             "Setup EXE: install the same application and shortcuts.\n"
-             "Missing WebView2: use the in-app native repair prompt; no automatic browser fallback.\n"
-             "The bundled small Microsoft bootstrapper requires internet only when installing or repairing WebView2.\n"
-             "Build completed; clean-Windows UI and OCR acceptance is still required before publishing.\n")
+             "- Switched booking verification to offline clickWord recognition and AES-ECB pointJson encryption "
+             "(bundled common_det.onnx + common_old.onnx with lightweight cv2 shim; OpenCV and beta ONNX excluded).\n"
+             "- Added post-07:00 random scheduled delay (default 60-120s), 1-2s human click delay simulation, "
+             "target/pre-check random jitter, and 15/20/30s availability monitoring intervals.\n"
+             "- Includes WeChat Bot notification channel, QR pairing and notification settings.\n"
+             "- Portable ZIP: extract the complete directory and run the included EXE.\n"
+             "- Setup EXE: install the same application and shortcuts.\n"
+             "- Missing WebView2: use the in-app native repair prompt; no automatic browser fallback.\n"
+             "- The bundled small Microsoft bootstrapper requires internet only when installing or repairing WebView2.\n"
+             "- Build completed; clean-Windows UI and OCR acceptance is still required before publishing.\n")
     (output / "release-notes.md").write_text(notes, encoding="utf-8")
     (output / "BUILD_INCOMPLETE").unlink()
     print("Build completed: " + str(output))
